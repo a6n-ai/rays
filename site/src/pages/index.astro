@@ -23,6 +23,10 @@ const [, version, released] = changelog.match(/^## (\S+) \(([^)]+)\)/m) ?? [];
 			<SiteNav />
 
 			<section class="hero" aria-labelledby="hero-title">
+				<a class="ph" href="https://www.producthunt.com/products/rays?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-rays" target="_blank" rel="noopener noreferrer">
+					<img class="ph-dark" alt="Rays on Product Hunt" width="250" height="54" src="/badges/producthunt-dark.svg" />
+					<img class="ph-light" alt="Rays on Product Hunt" width="250" height="54" src="/badges/producthunt-light.svg" />
+				</a>
 				<p class="release"><a href="/releases/"><b>New in {version}</b>{released && <span class="when">{released}</span>} Links that keep working, Shortcuts and a Share menu</a></p>
 					<div class="headline">
 				<h1 id="hero-title">
@@ -813,6 +817,19 @@ installer two: <mark>https://www.python.org/ftp/python/3.13.0/python-3.13.0-maco
 	.foot a {
 		color: var(--ink);
 		text-decoration: none;
+	}
+	.ph {
+		justify-self: start;
+	}
+	.ph img {
+		display: block;
+	}
+	.ph .ph-light,
+	:global([data-theme='light']) .ph .ph-dark {
+		display: none;
+	}
+	:global([data-theme='light']) .ph .ph-light {
+		display: block;
 	}
 
 	.rule {
