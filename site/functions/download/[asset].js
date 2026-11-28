@@ -1,7 +1,7 @@
 // Counts a download, then sends it on to the GitHub release file. No cookies, no IP address stored.
 // /download/Rays.dmg goes to the latest release; /download/Rays-0.1.16.zip to that version's release.
 const ASSET = /^Rays(?:-(\d+\.\d+\.\d+))?\.(dmg|zip)$/;
-const SOURCES = new Set(['site', 'docs', 'brew', 'update', 'agent', 'github']);
+const SOURCES = new Set(['site', 'docs', 'brew', 'update', 'agent', 'github', 'extension']);
 const RELEASES = 'https://github.com/a6n-ai/rays/releases';
 
 export function target(asset) {

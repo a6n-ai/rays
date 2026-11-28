@@ -7,6 +7,7 @@ assert.equal(target('Rays-0.1.16.zip').version, '0.1.16');
 for (const bad of ['Rays.exe', '../x', 'Rays-1.dmg', 'evil.com', 'Rays.dmg?x', '']) assert.equal(target(bad), null, bad);
 
 assert.equal(source('brew', ''), 'brew');
+assert.equal(source('extension', ''), 'extension');
 assert.equal(source(null, 'Homebrew/4.6.0 (Macintosh)'), 'brew');
 assert.equal(source('anything', 'curl/8'), 'direct');
 
