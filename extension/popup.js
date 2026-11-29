@@ -74,6 +74,14 @@ $("add").addEventListener("submit", async (event) => {
 
 chrome.storage.local.get("sendAll").then(({ sendAll }) => { $("sendAll").checked = !!sendAll; });
 $("sendAll").addEventListener("change", () => chrome.storage.local.set({ sendAll: $("sendAll").checked }));
+// The browser's permission is the setting, so turning it off also takes away the extension's access to cookies.
+// The permission prompt can close this popup in Firefox; the box reads the permission again when it reopens.
+const LOGIN = { permissions: ["cookies"], origins: ["<all_urls>"] };
+chrome.permissions.contains(LOGIN).then((on) => { $("logins").checked = on; });
+$("logins").addEventListener("change", async () => {
+  const box = $("logins");
+  box.checked = box.checked ? await chrome.permissions.request(LOGIN) : !(await chrome.permissions.remove(LOGIN));
+});
 // Rays installs the helper for every browser when the browser hands it this link (it asks "Open Rays?" first).
 $("install").addEventListener("click", () => {
   chrome.tabs.create({ url: "rays://install-helpers" });

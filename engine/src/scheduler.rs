@@ -716,8 +716,15 @@ impl Scheduler {
         };
         let Some(live) = removed else { return };
         lock(&live.cancel).send_replace(true);
-        let part_path = lock(&live.job).part_path.clone();
+        let (part_path, had_headers) = {
+            let job = lock(&live.job);
+            (job.part_path.clone(), !job.headers.is_empty())
+        };
         let _ = self.store.delete(id);
+        // Saved headers are secrets: also clear them from the WAL, as finishing does.
+        if had_headers {
+            self.store.checkpoint();
+        }
         lock(&self.speed).remove(&id);
         if delete_partial {
             let _ = std::fs::remove_file(&part_path);

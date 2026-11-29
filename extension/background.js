@@ -9,9 +9,19 @@ function flash(text, color) {
   clearTimer = setTimeout(() => chrome.action.setBadgeText({ text: "" }), 2000);
 }
 
-function sendToRays(urls) {
+// Granted only when the user turns on "Send site logins with downloads" in the popup.
+const LOGIN = { permissions: ["cookies"], origins: ["<all_urls>"] };
+
+// The cookies the browser itself would send to this one link, as a Cookie header. Nothing else is read.
+async function loginHeaders(url) {
+  if (!(await chrome.permissions.contains(LOGIN))) return [];
+  const cookies = await chrome.cookies.getAll({ url });
+  return cookies.length ? [{ name: "Cookie", value: cookies.map((c) => `${c.name}=${c.value}`).join("; ") }] : [];
+}
+
+function sendToRays(urls, headers = []) {
   return new Promise((resolve, reject) => {
-    chrome.runtime.sendNativeMessage(HOST, { urls }, (reply) => {
+    chrome.runtime.sendNativeMessage(HOST, headers.length ? { urls, headers } : { urls }, (reply) => {
       if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
       if (!reply || !reply.ok) return reject(new Error((reply && reply.error) || "no reply from Rays"));
       resolve(reply);
@@ -21,7 +31,7 @@ function sendToRays(urls) {
 
 async function sendAndReport(urls) {
   try {
-    const reply = await sendToRays(urls);
+    const reply = await sendToRays(urls, urls.length === 1 ? await loginHeaders(urls[0]) : []);
     flash(`+${reply.added}`, "#188038");
     return reply;
   } catch (e) {

@@ -458,11 +458,16 @@ fn host_add(msg: &Value) -> Result<Value, String> {
         .iter()
         .map(|u| u.as_str().map(str::to_owned).ok_or("urls must be strings"))
         .collect::<Result<_, _>>()?;
+    // The link's own cookies, sent only when the user turned on site logins in the extension.
+    let headers: Vec<HttpHeader> = match msg.get("headers") {
+        None => Vec::new(),
+        Some(h) => serde_json::from_value(h.clone()).map_err(|_| "headers must be a list of {name, value}")?,
+    };
     if urls.is_empty() {
         return Ok(json!({"ok": true, "added": 0, "rejected": []}));
     }
 
-    let resp = ask_rays(&Request::Add { urls, queue: None, best_time: false, sha256: vec![], mirrors: vec![], headers: vec![] })?;
+    let resp = ask_rays(&Request::Add { urls, queue: None, best_time: false, sha256: vec![], mirrors: vec![], headers })?;
     if !resp.ok {
         return Err(resp.error.unwrap_or_else(|| "Rays rejected the request".into()));
     }
@@ -599,6 +604,9 @@ mod tests {
         assert_eq!(handle_host_message(b"not json")["ok"], false);
         assert_eq!(handle_host_message(br#"{"urls":"x"}"#)["ok"], false);
         assert_eq!(handle_host_message(br#"{"urls":[1]}"#)["ok"], false);
+        assert_eq!(handle_host_message(br#"{"urls":[],"headers":"Cookie: a=b"}"#)["ok"], false);
+        assert_eq!(handle_host_message(br#"{"urls":[],"headers":[{"name":"Cookie"}]}"#)["ok"], false);
+        assert_eq!(handle_host_message(br#"{"urls":[],"headers":[{"name":"Cookie","value":"a=b"}]}"#)["ok"], true);
     }
 
     #[test]

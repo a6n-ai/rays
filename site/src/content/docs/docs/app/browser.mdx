@@ -23,9 +23,26 @@ Brave reads its helper from Chrome's folder, so **Install Helper** writes it the
 ## Use it
 
 - Right-click a link and choose **Download with Rays**. The toolbar badge shows `+N` when Rays accepted it and `!` on an error.
-- Click the Rays button in the browser toolbar to open the popup. It shows **Connected to Rays** and how many downloads are running, a box to paste a link with **Download**, the **Send all browser downloads to Rays** switch, the extension version and **Check for updates**. If the helper is missing, it shows **Install helper**, which opens Rays to install helpers, and **Get Rays**.
+- Click the Rays button in the browser toolbar to open the popup. It shows **Connected to Rays** and how many downloads are running, a box to paste a link with **Download**, the **Send all browser downloads to Rays** and **Send site logins with downloads** switches, links to download Rays and to this website, the extension version and **Check for updates**. If the helper is missing, it shows **Install helper**, which opens Rays to install helpers, and **Download Rays**.
 - **Send all browser downloads to Rays** hands every browser download to Rays. The browser's own copy is cancelled only after Rays accepts the link. In Search this doesn't work yet, because Search doesn't tell extensions when a download starts. Use right-click, the popup's paste box, or copy the link.
 - The extension updates itself as soon as the store has a new version.
+
+## Site logins
+
+Some links work only while you are signed in, such as Google Drive and Google Takeout zips. Without your login the site refuses Rays, often with `HTTP 400` or a sign-in page. Turn on **Send site logins with downloads** in the popup to fix this. It is off until you turn it on, and the browser asks you to allow access to cookies on all sites first.
+
+What Rays takes:
+
+- Only the cookies your browser would send to the link's own site, for that one download, at the moment you send it to Rays. The extension asks the browser for the cookies of that link and nothing else. It does not read other sites' cookies, your pages or your history.
+- They become one `Cookie` header on that download. They are sent only to the link's own site, never to a mirror or a redirect on another site.
+
+What Rays keeps, and for how long:
+
+- The header is stored with the download in Rays' database on this Mac. It is never sent to a6n or any other server.
+- It is deleted when the download finishes, and when you remove the download. A paused or failed download keeps it, so a resume or retry still works.
+- While it holds a login, the download's details read **Sends saved headers**.
+
+Turn the switch off to take away the extension's access to cookies. Downloads already sent keep their header until they finish or you remove them.
 
 ## Remove it
 

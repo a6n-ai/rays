@@ -27,6 +27,9 @@
   #version { color: var(--muted); }
   #fix { margin-top: 8px; display: flex; gap: 10px; align-items: center; }
   #fix[hidden] { display: none; }
+  .gap { margin-top: 8px; }
+  .note { color: var(--muted); font-size: 12px; margin: 4px 0 0 28px; line-height: 1.4; }
+  .note a { text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -46,6 +49,8 @@
 </section>
 <section>
   <label><input type="checkbox" id="sendAll"> Send all browser downloads to Rays</label>
+  <label class="gap"><input type="checkbox" id="logins"> Send site logins with downloads</label>
+  <p class="note">For links that need you signed in, like Google Drive. Rays gets only the cookies your browser sends to that link's site, keeps them with the download on this Mac, and deletes them when it finishes or you remove it. <a href="https://rays.a6n.ai/docs/app/browser/#site-logins" target="_blank" rel="noopener">Details</a></p>
 </section>
 <footer>
   <span class="links">
