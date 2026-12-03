@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.1.31 (3 Dec 2026)
+
+- **Downloads that need sign-in.** With **Send site logins with downloads** on in the browser extension, Rays now receives the link's cookies, so Google Drive and Takeout zips download instead of failing with HTTP 400. Earlier versions dropped them without saying so. Add the link again from the browser: a download that already failed has no login saved.
+- Removing a download that had login headers now also clears them from the database's write-ahead log.
+
 ## 0.1.30 (28 Nov 2026)
 
 - **Folder watching after an update.** Rays registers its watched folders again when its sorter changes, so macOS is less likely to stop the first sort after an update. If an update is installed while Rays is closed, open Rays once.
