@@ -10,6 +10,15 @@ use tokio::sync::watch;
 
 const ANONYMOUS_PASSWORD: &str = "anonymous@";
 
+/// Whether `url` is an ftp link, judged the way the URL parser does (any letter case, leading spaces), not by its first characters.
+pub fn is_ftp(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|link| link.scheme() == "ftp")
+}
+
+/// A server is not trusted to end its lines: one reply may hold this many lines of this length, so a hostile one cannot fill memory.
+const MAX_LINE: u64 = 4096;
+const MAX_LINES: usize = 100;
+
 /// The Keychain account for a link's password. A bucket name cannot hold a colon, so this never collides with one.
 pub fn account(url: &str) -> Option<String> {
     let link = reqwest::Url::parse(url).ok()?;
@@ -34,11 +43,14 @@ impl Control {
     async fn reply(&mut self) -> Result<(u16, String), Stop> {
         let mut text = String::new();
         let mut open: Option<u16> = None;
-        loop {
+        for _ in 0..MAX_LINES {
             let mut line = String::new();
-            let n = timed(self.lines.read_line(&mut line)).await?.map_err(|e| Stop::Retry(format!("ftp: {e}")))?;
+            let n = timed((&mut self.lines).take(MAX_LINE).read_line(&mut line)).await?.map_err(|e| Stop::Retry(format!("ftp: {e}")))?;
             if n == 0 {
                 return Err(Stop::Retry("ftp: the server closed the connection".to_owned()));
+            }
+            if !line.ends_with('\n') && n as u64 >= MAX_LINE {
+                return Err(Stop::Failed("The FTP server sent a line that is too long".to_owned()));
             }
             let line = line.trim_end();
             text.push_str(line);
@@ -51,6 +63,7 @@ impl Control {
                 _ => {}
             }
         }
+        Err(Stop::Failed("The FTP server sent too long a reply".to_owned()))
     }
 
     async fn command(&mut self, line: &str) -> Result<(u16, String), Stop> {
@@ -81,8 +94,8 @@ fn data_port(code: u16, text: &str) -> Option<u16> {
     if code == 229 {
         inner.split('|').nth(3)?.parse().ok()
     } else {
-        let n: Vec<u16> = inner.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-        (n.len() == 6).then(|| n[4] * 256 + n[5])
+        let n: Option<Vec<u8>> = inner.split(',').map(|p| p.trim().parse().ok()).collect();
+        n.filter(|n| n.len() == 6).map(|n| u16::from(n[4]) * 256 + u16::from(n[5]))
     }
 }
 
@@ -212,6 +225,12 @@ mod tests {
     }
 
     #[test]
+    fn is_ftp_follows_the_parser_not_the_spelling() {
+        assert!(is_ftp("ftp://h/a") && is_ftp("FTP://h/a") && is_ftp(" ftp://h/a"));
+        assert!(!is_ftp("sftp://h/a") && !is_ftp("https://h/ftp://a"));
+    }
+
+    #[test]
     fn account_names_the_login_and_server() {
         assert_eq!(account("ftp://bob@host.example/a.zip").as_deref(), Some("ftp:bob@host.example:21"));
     }
@@ -221,5 +240,6 @@ mod tests {
         assert_eq!(data_port(229, "229 Entering Extended Passive Mode (|||6446|)"), Some(6446));
         assert_eq!(data_port(227, "227 Entering Passive Mode (10,0,0,5,19,137)"), Some(19 * 256 + 137));
         assert_eq!(data_port(227, "227 nonsense"), None);
+        assert_eq!(data_port(227, "227 Entering Passive Mode (10,0,0,5,300,137)"), None);
     }
 }

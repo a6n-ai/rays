@@ -185,3 +185,26 @@ async fn an_ftp_link_takes_no_headers_or_mirrors() {
     let added = sched.add_with(vec!["ftp://127.0.0.1:1/a.bin".into()], None, Vec::new(), Vec::new(), vec![vec!["https://m.example/a.bin".into()]], Vec::new(), None);
     assert_eq!(added[0].error.as_deref(), Some("an ftp link takes no mirrors or headers"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upper_case_scheme_still_keeps_the_password_out_of_the_row_and_a_never_ending_line_fails() {
+    let ftp = server(content(), Some(("bob", "p@ss")), false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::default());
+    let sched = scheduler(dir.path(), secrets.clone());
+    assert!(sched.add(vec![format!("FTP://bob:p%40ss@{}/data.bin", ftp.addr)])[0].error.is_none());
+    assert!(sched.views().iter().all(|v| !v.url.contains("p%40ss") && !v.url.contains("p@ss") && v.url.starts_with("ftp://")));
+    assert_eq!(secrets.get(&format!("ftp:bob@{}", ftp.addr)).as_deref(), Some("p@ss"));
+    assert!(outcome(&sched, &format!("ftp://bob@{}/data.bin", ftp.addr)).await.is_ok());
+
+    let hostile = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = hostile.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = hostile.accept().await.unwrap();
+        let junk = vec![b'a'; 64 << 10];
+        while socket.write_all(&junk).await.is_ok() {}
+    });
+    let url = format!("ftp://{addr}/x.bin");
+    sched.add(vec![url.clone()]);
+    assert_eq!(outcome(&sched, &url).await.unwrap_err(), "The FTP server sent a line that is too long");
+}

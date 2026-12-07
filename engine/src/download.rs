@@ -349,7 +349,7 @@ async fn run_attempt(
             !j.segments.is_empty(),
         )
     });
-    if url.starts_with("ftp://") {
+    if ftp::is_ftp(&url) {
         return ftp::attempt(env, cancel, received).await;
     }
     if has_plan {

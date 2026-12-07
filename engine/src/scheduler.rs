@@ -698,7 +698,7 @@ impl Scheduler {
     pub async fn relink(self: &Arc<Self>, id: JobId, url: &str, restart: bool) -> Result<(), EngineError> {
         let invalid = |msg: String| EngineError::InvalidUrl { msg };
         self.check_url(url).map_err(invalid)?;
-        if url.starts_with("ftp://") {
+        if download::ftp::is_ftp(url) {
             return Err(invalid("an ftp link can't be swapped in; add it again instead".into()));
         }
         let live = self.find(id).ok_or_else(|| invalid("no such download".into()))?;
@@ -828,12 +828,13 @@ impl Scheduler {
             return AddResult { url, id: None, error: Some(error) };
         }
         let mut url = url;
-        if url.starts_with("ftp://") {
+        if let Some(link) = reqwest::Url::parse(&url).ok().filter(|link| link.scheme() == "ftp") {
             if !mirrors.is_empty() || !headers.is_empty() {
                 return AddResult { url, id: None, error: Some("an ftp link takes no mirrors or headers".to_owned()) };
             }
-            // The password goes to the Keychain; the row keeps only the login name.
-            let (clean, password) = download::ftp::split_login(&url);
+            // The password goes to the Keychain; the row keeps only the login name. The parsed form is stored, so the
+            // scheme is lower case and every later check on the link agrees with the parser.
+            let (clean, password) = download::ftp::split_login(link.as_str());
             if let (Some(password), Some(account)) = (password, download::ftp::account(&clean))
                 && let Err(e) = self.secrets.set(&account, &password)
             {
@@ -1102,7 +1103,7 @@ impl Scheduler {
             let hf = download::HfAccess { host, token };
             let trash = *lock(&self.trash);
             // Like the token: only an ftp link reads a stored password.
-            let ftp_password = download::ftp::account(&url).filter(|_| url.starts_with("ftp://")).and_then(|account| self.secrets.get(&account));
+            let ftp_password = download::ftp::account(&url).filter(|_| download::ftp::is_ftp(&url)).and_then(|account| self.secrets.get(&account));
             let opts = download::RunOpts { replace_existing: self.replace_existing.load(Ordering::Relaxed), trash, hf, ftp_password, check_sums: self.check_sums.load(Ordering::Relaxed) };
             let limiter = self.queue_limiter(lock(&live.job).queue_id);
             let store = Arc::clone(&self.store);
