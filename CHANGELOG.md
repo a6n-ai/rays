@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.1.33 (7 Dec 2026)
+
+- **FTP safety.** An FTP server can no longer fill memory with an endless reply line: replies are capped at 100 lines of 4 KB. A link written as `FTP://` now keeps its password in the Keychain like `ftp://` does, instead of in the download's row. A password already saved in a row by 0.1.32 stays there: remove that download and add the link again.
+
 ## 0.1.32 (7 Dec 2026)
 
 - **Cleaner.** A new page lists duplicates and old installers in your watched folders, with **Scan again**.
