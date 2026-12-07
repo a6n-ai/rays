@@ -17,7 +17,7 @@ To add links, see [Add downloads](/docs/app/add-links/). For Shortcuts, Siri and
 
 ## Speed and limits
 
-The Downloads page starts with a page card, then a folding **Settings** card that holds the settings for downloads: **Save downloads to**, **Offer copied download links**, **Notify when downloads finish**, **Downloads at once**, **Parts per file**, **Speed limit**, **Unpack archives when done** and **If a file with the same name exists**. Click its header to fold or unfold it.
+The Downloads page starts with a page card, then a folding **Settings** card that holds the settings for downloads: **Save downloads to**, **Offer copied download links**, **Notify when downloads finish**, **Downloads at once**, **Parts per file**, **Speed limit**, **Unpack archives when done**, **Proxy**, **Check the site's checksum file**, **Tag downloads in Finder**, **Also tag with the site**, **Run a program when done** and **If a file with the same name exists**. Click its header to fold or unfold it.
 
 - **Speed limit** in the Downloads page's Settings card caps bandwidth for all downloads. The page's **⋯** menu has the same presets.
 - The same card sets **Downloads at once** (1 to 10) and **Parts per file** (1 to 16).

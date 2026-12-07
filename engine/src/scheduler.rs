@@ -177,6 +177,7 @@ pub struct Scheduler {
     connections: AtomicU32,
     /// Downloads started from now on replace a same-name file (see `download::RunOpts`).
     replace_existing: AtomicBool,
+    check_sums: AtomicBool,
     /// Moves a replaced file to the trash; tests swap it for a local move.
     trash: Mutex<fn(&Path) -> io::Result<()>>,
     /// One bucket shared by every transfer, so the cap is global.
@@ -301,7 +302,7 @@ impl Scheduler {
             .collect();
         // HTTP/3's QUIC endpoint binds its UDP socket on the runtime, so the client is built inside it.
         let _in_runtime = rt.enter();
-        let builder = reqwest::Client::builder();
+        let builder = crate::proxy::apply(reqwest::Client::builder());
         // Experimental, build-time `http3` feature: RAYS_HTTP3=1 sends every request over HTTP/3 (fails on servers without it).
         #[cfg(feature = "http3")]
         let builder = if std::env::var_os("RAYS_HTTP3").is_some() { builder.tls_backend_rustls().http3_prior_knowledge() } else { builder };
@@ -335,6 +336,7 @@ impl Scheduler {
             max_running: AtomicUsize::new((max_running as usize).max(1)),
             connections: AtomicU32::new(connections.clamp(1, MAX_CONNECTIONS)),
             replace_existing: AtomicBool::new(false),
+            check_sums: AtomicBool::new(false),
             trash: Mutex::new(download::trash_file),
             limiter,
             client,
@@ -414,6 +416,12 @@ impl Scheduler {
     pub fn set_connections(&self, n: u32) {
         self.connections.store(n.clamp(1, MAX_CONNECTIONS), Ordering::Relaxed);
     }
+
+    /// Downloads started from now on look for a checksum file next to the link (see `download::RunOpts`).
+    pub fn set_check_sums(&self, on: bool) {
+        self.check_sums.store(on, Ordering::Relaxed);
+    }
+
     /// Applies to downloads started after this call.
     pub fn set_replace_existing(&self, on: bool) {
         self.replace_existing.store(on, Ordering::Relaxed);
@@ -514,11 +522,56 @@ impl Scheduler {
                 if let Err(error) = download::check_headers(&url, &headers) {
                     return AddResult { url, id: None, error: Some(error) };
                 }
+                if let Some(id) = self.rejoin(&url, dir.as_deref(), name.as_deref(), sum.as_deref(), &mirrors, &headers, queue_id) {
+                    return AddResult { url, id: Some(id), error: None };
+                }
                 self.add_one(url, dir.clone(), name, sum, mirrors, headers, queue_id)
             })
             .collect();
         self.refresh();
         results
+    }
+
+    /// A failed or paused download this add repeats (same link, folder, name, checksum and queue) takes the new
+    /// login and mirrors and is tried again, keeping its bytes. Reporting it as added matters: the browser extension
+    /// cancels its own copy only then. A running or finished one is not reused: adding it again downloads it again.
+    #[allow(clippy::too_many_arguments)]
+    fn rejoin(self: &Arc<Self>, url: &str, dir: Option<&Path>, name: Option<&str>, sha256: Option<&str>, mirrors: &[String], headers: &[HttpHeader], queue_id: u64) -> Option<JobId> {
+        let live = lock(&self.jobs)
+            .iter()
+            .find(|l| {
+                let job = lock(&l.job);
+                matches!(job.state, JobState::Paused | JobState::Failed { .. })
+                    && job.url == url
+                    && job.queue_id == queue_id
+                    && job.dir.as_deref() == dir
+                    && name.is_none_or(|n| job.name == n)
+                    && sha256.is_none_or(|s| job.sha256.as_deref() == Some(s))
+            })
+            .cloned()?;
+        let id = {
+            let mut job = lock(&live.job);
+            // It may have been resumed since it was found.
+            if !matches!(job.state, JobState::Paused | JobState::Failed { .. }) {
+                return None;
+            }
+            if !headers.is_empty() {
+                job.headers = headers.to_vec();
+            }
+            if !mirrors.is_empty() {
+                job.mirrors = mirrors.to_vec();
+            }
+            job.state = JobState::Queued;
+            let _ = self.store.save(&job);
+            job.id
+        };
+        // Replaced headers are secrets: clear the old ones from the WAL, as removing a job does.
+        if !headers.is_empty() {
+            self.store.checkpoint();
+        }
+        self.hub.state_changed(id);
+        // `add_with` refreshes the queue once every link is in.
+        Some(id)
     }
 
     /// Queues each file of a Hugging Face commit as `dest_dir/<its repo path>`, with its SHA-256 when one is
@@ -645,6 +698,9 @@ impl Scheduler {
     pub async fn relink(self: &Arc<Self>, id: JobId, url: &str, restart: bool) -> Result<(), EngineError> {
         let invalid = |msg: String| EngineError::InvalidUrl { msg };
         self.check_url(url).map_err(invalid)?;
+        if url.starts_with("ftp://") {
+            return Err(invalid("an ftp link can't be swapped in; add it again instead".into()));
+        }
         let live = self.find(id).ok_or_else(|| invalid("no such download".into()))?;
         let idle = |s: &JobState| matches!(s, JobState::Paused | JobState::Failed { .. } | JobState::Queued);
         if !idle(&lock(&live.job).state) {
@@ -771,6 +827,20 @@ impl Scheduler {
         if let Err(error) = self.check_url(&url) {
             return AddResult { url, id: None, error: Some(error) };
         }
+        let mut url = url;
+        if url.starts_with("ftp://") {
+            if !mirrors.is_empty() || !headers.is_empty() {
+                return AddResult { url, id: None, error: Some("an ftp link takes no mirrors or headers".to_owned()) };
+            }
+            // The password goes to the Keychain; the row keeps only the login name.
+            let (clean, password) = download::ftp::split_login(&url);
+            if let (Some(password), Some(account)) = (password, download::ftp::account(&clean))
+                && let Err(e) = self.secrets.set(&account, &password)
+            {
+                return AddResult { url: clean, id: None, error: Some(e.to_string()) };
+            }
+            url = clean;
+        }
         if fixed_name.as_deref().is_some_and(|n| !valid_file_name(n)) {
             return AddResult { url, id: None, error: Some("file name must be one path component".to_owned()) };
         }
@@ -786,11 +856,11 @@ impl Scheduler {
             return self.bucket(&bucket).map(|_| ());
         }
         let parsed = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
-        let web = matches!(parsed.scheme(), "http" | "https");
-        if web && parsed.host_str().is_some_and(|h| !h.is_empty()) {
+        let known = matches!(parsed.scheme(), "http" | "https" | "ftp");
+        if known && parsed.host_str().is_some_and(|h| !h.is_empty()) {
             Ok(())
         } else {
-            Err("only http, https and s3 links".to_owned())
+            Err("only http, https, ftp and s3 links".to_owned())
         }
     }
 
@@ -1031,7 +1101,9 @@ impl Scheduler {
             let token = if download::host_port(&url).as_deref() == Some(host.as_str()) { self.hf_token() } else { None };
             let hf = download::HfAccess { host, token };
             let trash = *lock(&self.trash);
-            let opts = download::RunOpts { replace_existing: self.replace_existing.load(Ordering::Relaxed), trash, hf };
+            // Like the token: only an ftp link reads a stored password.
+            let ftp_password = download::ftp::account(&url).filter(|_| url.starts_with("ftp://")).and_then(|account| self.secrets.get(&account));
+            let opts = download::RunOpts { replace_existing: self.replace_existing.load(Ordering::Relaxed), trash, hf, ftp_password, check_sums: self.check_sums.load(Ordering::Relaxed) };
             let limiter = self.queue_limiter(lock(&live.job).queue_id);
             let store = Arc::clone(&self.store);
             let sign = self.sign_for(&url);

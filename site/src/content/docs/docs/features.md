@@ -29,6 +29,17 @@ How Rays tests its engine, with the script to rerun it: [Benchmarks](/docs/engin
 - **The add bar** has a **+** menu for everything you can add: links, links on a page, a cloud bucket, a Hugging Face model, and a checksum or mirror. A line above the bar shows what Rays found as you type.
 - **Find links on a page.** Paste a page link, choose **Find links on a page…**, and pick which of its files to download.
 - **Mirrors.** Several links to the same file on one line become mirrors. Each connection uses the fastest, and a link that fails is dropped.
+- **Add it again.** Adding a link whose download failed or is paused retries that row, with the new login from your browser. The add bar says when a link is already in your list.
+- **Safe installs.** Downloads are marked as coming from the internet, so macOS Gatekeeper checks apps and installers as it does for a browser.
+- **Where from.** Each file records the site it came from, so Get Info shows it under "Where from" and Spotlight finds it by site. The login and anything after a `?` are left out.
+- **Spotlight history.** Finished downloads show up in Spotlight by name and site, even after the file is moved or deleted. Picking one shows its file in Finder. Removing a row, or uninstalling Rays, removes it from Spotlight.
+- **Run a program when done.** Choose an executable script, or an app, in the Downloads settings. An app opens the file. A script runs with the file's path as its first argument, never through a shell. It also gets `RAYS_FILE`, `RAYS_NAME` and `RAYS_URL`, the link without its login or query. It is off by default.
+- **FTP links.** `ftp://` links download in one stream and resume after a drop. Put the login in the link, as `ftp://name:password@host/file`: the password goes to your Keychain and the row keeps only the name. FTP is not encrypted, so the password crosses the network in the clear. SFTP and FTPS are not supported. An FTP link takes no mirrors or headers.
+- **Checksum files.** When a `.sha256` file, or a `SHA256SUMS` list that names the file, sits next to a link, Rays checks the download against it and the row says the checksum matched. A mismatch deletes the file and says so. Links with a query, a login or saved headers are not looked up. Turn it off in the Downloads settings.
+- **Finder tags.** In the Downloads settings, tag finished files with `Rays`, and optionally with the site they came from. Tags are added to the ones a file already has. The Downloads menu has **Show latest download in Finder** and **Last 7 days of downloads in Finder**, a saved search that finds recent downloads wherever the sorter filed them.
+- **Proxy.** One proxy for every download, as `http://`, `https://`, `socks5://` or `socks5h://host:port`. Use `socks5h://` to resolve names through the proxy too. It applies the next time Rays opens. A proxy that asks for a login is not supported, because the setting is stored in plain text. FTP is refused while a proxy is set, because it would go around it. Update checks do not use the proxy.
+- **Disk space.** A download that cannot fit says so before it starts.
+- **Open at login**, in General settings.
 - **Expired links.** When a link stops working partway, **Update link…** takes a fresh one and keeps the bytes already saved if the size matches.
 - **Checksums.** Paste a SHA-256 next to a link and Rays checks the file when it finishes.
 - **Share menu.** Send links to Rays from the Share menu in Safari and other apps. They wait in the add bar until you press **Download**.

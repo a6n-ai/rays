@@ -46,7 +46,7 @@ Rays opens on **Home**, the top **Rays** row in the sidebar. Home is a list of e
 - **Every page** starts with a page card that says what the page is and has its main buttons. Below it a folding **Settings** card holds that page's own settings, then the content in cards. Click the Settings card's header to fold or unfold it.
 - **Drill-in rows.** Parts of a page that used to be tabs, such as **Activity**, **History**, **Files**, **Browse**, **Downloaded** and **Sorted files**, are rows with a › arrow. Click one to open it.
 - **Back and forward.** The toolbar has only back and forward buttons (**⌘[** and **⌘]**) and the page title.
-- **Red text** at the bottom of a page, such as **Remove sorter…** or **Uninstall Rays…**, removes or uninstalls something.
+- **Red text** at the bottom of a page, such as **Remove folder…** or **Uninstall Rays…**, removes or uninstalls something.
 - **Settings.** There is no separate Settings window. Each setting lives on the page it belongs to. App-wide ones are on **General**, and **⌘,** opens it. See [General, AI and Browsers](/docs/app/settings/).
 
 ## Next steps

@@ -109,6 +109,10 @@ struct DownloadsView: View {
                         settingsRow(PartsRow(), .middle)
                         settingsRow(SpeedLimitRow(), .middle)
                         settingsRow(UnpackSettingsRows(), .middle)
+                        settingsRow(ProxyRow(), .middle)
+                        settingsRow(ChecksumFileRow(), .middle)
+                        settingsRow(FinderTagRows(), .middle)
+                        settingsRow(AfterDownloadRows(), .middle)
                         settingsRow(ReplaceExistingRow(), .last)
                     }
                 }

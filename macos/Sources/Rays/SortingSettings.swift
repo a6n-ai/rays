@@ -10,7 +10,7 @@ struct SortDelayRow: View {
                        value: Binding(
                            get: { SorterModel.waitChoices.firstIndex { $0.seconds == (sorter.status?.waitSeconds ?? 10) } ?? 0 },
                            set: { i in Task { await sorter.setWait(SorterModel.waitChoices[i].seconds) } }),
-                       range: 0...(SorterModel.waitChoices.count - 1), lowLabel: "10 seconds", highLabel: "1 hour", width: 190) {
+                       range: 0...(SorterModel.waitChoices.count - 1), showsEnds: false, width: 110, valueWidth: 72) {
                 SorterModel.waitChoices[$0].title.replacingOccurrences(of: " (Recommended)", with: "")
             }
             .disabled(sorter.busy || sorter.loadFailed)

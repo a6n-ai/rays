@@ -645,7 +645,9 @@ name = "dl-engine"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "core-foundation-sys",
  "jiff",
+ "libc",
  "reqwest",
  "rusqlite",
  "rusty-s3",

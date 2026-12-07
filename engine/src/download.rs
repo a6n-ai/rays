@@ -1,6 +1,9 @@
 //! One download (all retry attempts) for one job. See design doc "Download task".
 //! A file is fetched as one stream, or, when the server supports ranges and the file is large, as segments
 //! on several connections that write into one preallocated `.part` file.
+pub(crate) mod ftp;
+mod sidecar;
+
 use crate::events::EventHub;
 use crate::limit::RateLimiter;
 use crate::names;
@@ -55,11 +58,15 @@ pub struct RunOpts {
     /// Moves a file to the Trash. Injected so tests never touch the real Trash.
     pub trash: fn(&Path) -> io::Result<()>,
     pub hf: HfAccess,
+    /// The saved password for an ftp:// link; None logs in anonymously.
+    pub ftp_password: Option<String>,
+    /// Look for a checksum file the site publishes next to the download and verify against it.
+    pub check_sums: bool,
 }
 
 impl Default for RunOpts {
     fn default() -> Self {
-        RunOpts { replace_existing: false, trash: trash_file, hf: HfAccess::default() }
+        RunOpts { replace_existing: false, trash: trash_file, hf: HfAccess::default(), ftp_password: None, check_sums: false }
     }
 }
 
@@ -182,9 +189,17 @@ pub async fn run(
         replace_existing: opts.replace_existing,
         trash: opts.trash,
         hf: opts.hf,
+        ftp_password: opts.ftp_password,
+        check_sums: opts.check_sums,
+        site_sum: Arc::new(tokio::sync::OnceCell::new()),
         retry_hint: Arc::new(AtomicU64::new(0)),
         dirty: Arc::new(AtomicBool::new(false)),
     };
+    if env.check_sums {
+        // Started now so it is long done when the file is; `finish` waits on the same cell.
+        let early = env.clone();
+        tokio::spawn(async move { early.site_sum().await });
+    }
     // Failed tries in a row; equals the retry number while waiting (1..=5).
     let mut attempt: u8 = 0;
     let mut split_allowed = true;
@@ -252,6 +267,10 @@ enum Stop {
 
 impl From<std::io::Error> for Stop {
     fn from(e: std::io::Error) -> Stop {
+        // Retrying cannot make room.
+        if e.kind() == std::io::ErrorKind::StorageFull {
+            return Stop::Failed("The disk is full. Free some space, then press Retry.".to_string());
+        }
         Stop::Retry(format!("io: {e}"))
     }
 }
@@ -277,6 +296,10 @@ struct Env {
     replace_existing: bool,
     trash: fn(&Path) -> io::Result<()>,
     hf: HfAccess,
+    ftp_password: Option<String>,
+    check_sums: bool,
+    /// The checksum the site publishes for this download, looked up once per run; see `Env::site_sum`.
+    site_sum: Arc<tokio::sync::OnceCell<Option<String>>>,
     /// Server-requested wait (Retry-After), in ms, consumed by the next retry sleep.
     retry_hint: Arc<AtomicU64>,
     /// Set by a retry, a 503 or a connection failure; a run that set it keeps the remembered limit.
@@ -326,6 +349,9 @@ async fn run_attempt(
             !j.segments.is_empty(),
         )
     });
+    if url.starts_with("ftp://") {
+        return ftp::attempt(env, cancel, received).await;
+    }
     if has_plan {
         return run_split(env, cancel, false, None).await;
     }
@@ -388,6 +414,14 @@ async fn run_attempt(
         j.resumable = ranged || accept_ranges;
     });
     env.hub.state_changed(id);
+
+    // shortcut: each job checks alone, so several large ones starting together can still fill the disk.
+    if let (Some(total), Some(free)) = (total, part.parent().and_then(crate::disk::free_space)) {
+        let need = total.saturating_sub(have);
+        if need > free {
+            return Err(Stop::Failed(format!("Not enough space: needs {}, {} free", gigabytes(need), gigabytes(free))));
+        }
+    }
 
     // The user's setting is the maximum; a server that blocked us before caps it lower.
     let host_cap = host_of(&url).and_then(|h| env.store.as_ref()?.host_limit(&h).ok().flatten()).map(|(n, _)| n);
@@ -1365,6 +1399,10 @@ async fn write_batch(
 }
 
 /// Checks the length, fsyncs and renames `.part` to its final name.
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
 async fn finish(env: &Env) -> Result<Outcome, Stop> {
     let (part, name, total) = with_job(&env.live, |j| (j.part_path.clone(), j.name.clone(), j.total));
     let len = tokio::fs::metadata(&part).await?.len();
@@ -1372,7 +1410,10 @@ async fn finish(env: &Env) -> Result<Outcome, Stop> {
         return Err(Stop::Retry(format!("size mismatch: {len} bytes, expected {total:?}")));
     }
     tokio::fs::OpenOptions::new().write(true).open(&part).await?.sync_all().await?;
-    if let Some(expected) = with_job(&env.live, |j| j.sha256.clone()) {
+    let given = with_job(&env.live, |j| j.sha256.clone());
+    let from_site = given.is_none() && env.check_sums;
+    let expected = if from_site { env.site_sum().await } else { given };
+    if let Some(expected) = expected {
         let id = with_job(&env.live, |j| {
             j.state = JobState::Verifying;
             if let Some(store) = &env.store {
@@ -1391,11 +1432,19 @@ async fn finish(env: &Env) -> Result<Outcome, Stop> {
                 j.done = 0;
             });
             env.live.done.store(0, Ordering::Relaxed);
-            return Ok(Outcome::Failed("Checksum didn't match".to_owned()));
+            let reason = if from_site { "Checksum didn't match the site's checksum file" } else { "Checksum didn't match" };
+            return Ok(Outcome::Failed(reason.to_owned()));
+        }
+        if from_site {
+            // Kept, so the row says the checksum matched.
+            with_job(&env.live, |j| j.sha256 = Some(expected));
         }
     }
     // Only after the new bytes are whole: a failed download must not cost the old file.
     let mut replace = env.replace_existing.then_some(env.trash);
+    // On the .part, so the file never carries its final name unmarked.
+    crate::disk::quarantine(&part);
+    crate::disk::where_from(&part, &with_job(&env.live, |j| j.url.clone()));
     // hard_link refuses to overwrite, so two jobs finishing together cannot clobber each other's file.
     let final_path = loop {
         let candidate = claim_name(env.dir.clone(), name.clone(), replace.take(), env.started).await?;
@@ -1486,7 +1535,7 @@ fn strict_client() -> &'static reqwest::Client {
                 attempt.stop()
             }
         });
-        reqwest::Client::builder()
+        crate::proxy::apply(reqwest::Client::builder())
             .user_agent(concat!("Rays/", env!("CARGO_PKG_VERSION"), " (+https://rays.a6n.ai)"))
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(30))
@@ -1582,6 +1631,21 @@ fn retryable(status: u16) -> bool {
 }
 
 impl Env {
+    /// The checksum a site publishes next to this download, or None. Only plain http(s) links without saved headers,
+    /// a query or a login are asked, and not the Hugging Face site, which has its own hashes.
+    async fn site_sum(&self) -> Option<String> {
+        self.site_sum
+            .get_or_init(|| async {
+                let (url, asked) = with_job(&self.live, |j| (j.url.clone(), j.sha256.is_none() && j.headers.is_empty() && j.mirrors.is_empty()));
+                if !asked || self.hf.covers(&url) {
+                    return None;
+                }
+                sidecar::find(&self.client, &url).await
+            })
+            .await
+            .clone()
+    }
+
     fn request_url(&self, url: &str) -> String {
         self.sign.as_ref().map_or_else(|| url.to_owned(), |sign| sign())
     }

@@ -135,7 +135,7 @@ fn decode_ext_value(v: &str) -> Option<String> {
     }
 }
 
-fn pct_decode(s: &str) -> String {
+pub(crate) fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&pct_bytes(s)).into_owned()
 }
 

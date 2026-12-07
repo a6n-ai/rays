@@ -16,6 +16,13 @@ extension SorterFolder {
             && FileManager.default.isExecutableFile(atPath: url.path(percentEncoded: false))
         return !installed
     }
+
+    /// The folder's status line in the watched list. An old copy or a pause matters more than missing AI.
+    func rowState(aiReady: Bool) -> (subtitle: String, status: StatusDot.Kind) {
+        if needsUpdate { return ("Old copy, needs update", .warning) }
+        if !watching { return ("Paused", .off) }
+        return aiReady ? ("Sorting new files", .ok) : ("Sorting by type only", .warning)
+    }
 }
 
 struct SorterView: View {
@@ -53,6 +60,7 @@ struct SorterView: View {
     }
 
     private static let docs = URL(string: "https://rays.a6n.ai/docs/app/sorter/")!
+    private static let waitingShown = 10
 
     private var recentList: some View {
         let moves = recentMoves
@@ -84,10 +92,28 @@ struct SorterView: View {
             if model.loadFailed {
                 Section { ErrorLine(text: SorterModel.unavailableMessage).listRowBackground(Color.clear) }
             }
+            if !AIReadinessStore.shared.value.isReady && !model.loadFailed {
+                Section {
+                    AIStatusRow().cardRow(.first)
+                    Text("Files that need AI stay where they are. Sorting by file type still works.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: LayoutMetrics.cardRowMinHeight, alignment: .leading)
+                        .cardRow(.last)
+                }
+            }
             CollapsibleSettingsCard(page: "sorter", summary: "On-device AI, delay, renaming") {
-                AIStatusRow().cardRow(.middle)
+                if AIReadinessStore.shared.value.isReady { AIStatusRow().cardRow(.middle) }
                 SortDelayRow(sorter: model).cardRow(.middle)
-                RenameRow(sorter: model).cardRow(.last)
+                RenameRow(sorter: model).cardRow((model.status?.folders ?? []).isEmpty ? .last : .middle)
+                if !(model.status?.folders ?? []).isEmpty {
+                    SettingRow(title: "Remove sorter", hint: "Stops watching every folder. Sorted files stay where they are.") {
+                        Button("Remove…", role: .destructive) { confirmRemoveAll = true }
+                            .foregroundStyle(.red)
+                            .disabled(model.busy)
+                    }
+                    .cardRow(.last)
+                }
             }
             Section {
                 DrillInRow(tile: .folder, title: "Sorted files", subtitle: "Browse what the sorter has filed") { nav.open("files") }
@@ -100,6 +126,30 @@ struct SorterView: View {
                 }
             } header: {
                 Text("Watched folders").font(.headline).foregroundStyle(.primary)
+            }
+            SorterRulesSection(sorter: model)
+            if let waiting = model.status?.waiting, !waiting.isEmpty {
+                Section {
+                    ForEach(Array(waiting.prefix(Self.waitingShown).enumerated()), id: \.offset) { index, item in
+                        let url = URL(filePath: item.folder).appending(path: item.file)
+                        CardRow(title: item.file, subtitle: item.explanation, status: .warning) {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false)))
+                                .resizable().accessibilityHidden(true)
+                        } trailing: {
+                            RowIcon("plus.circle", "Always file files like \(item.file)", tint: .secondary) {
+                                model.ruleDraft = SorterRuleDraft(pattern: SorterRuleDraft.pattern(for: item.file),
+                                                                  filled: model.ruleDraft.filled + 1)
+                            }
+                            RowIcon("folder", "Show \(item.file) in Finder", tint: .secondary) {
+                                NSWorkspace.shared.activateFileViewerSelecting([url])
+                            }
+                        }
+                        .cardRow(CardRowBackground.position(index, of: min(waiting.count, Self.waitingShown)))
+                    }
+                } header: {
+                    Text(waiting.count > Self.waitingShown ? "Not sorted yet (\(Self.waitingShown) of \(waiting.count))" : "Not sorted yet")
+                        .font(.headline).foregroundStyle(.primary)
+                }
             }
             Section {
                 if moves.isEmpty {
@@ -127,13 +177,8 @@ struct SorterView: View {
                     }
                 }
             }
-            if !(model.status?.folders ?? []).isEmpty {
-                Section {
-                    DestructiveButton(title: "Remove sorter…") { confirmRemoveAll = true }
-                        .disabled(model.busy)
-                }
-            }
         }
+        .onAppear { AIReadinessStore.shared.refresh() }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectStyle(.soft, for: .all)
@@ -194,9 +239,8 @@ struct SorterView: View {
             Text("No folders yet.").foregroundStyle(.secondary).frame(minHeight: LayoutMetrics.cardRowMinHeight)
         case .folder(let folder):
             Button { nav.open("folder:" + folder.path) } label: {
-                CardRow(title: folder.name,
-                        subtitle: folder.needsUpdate ? "Old copy, needs update" : folder.watching ? "Sorting new files" : "Paused",
-                        status: folder.needsUpdate ? .warning : folder.watching ? .ok : .off) {
+                let state = folder.rowState(aiReady: AIReadinessStore.shared.value.isReady)
+                CardRow(title: folder.name, subtitle: state.subtitle, status: state.status) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: folder.path)).resizable().accessibilityHidden(true)
                 } trailing: {
                     Menu {

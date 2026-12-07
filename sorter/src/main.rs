@@ -9,7 +9,8 @@ const USAGE: &str = "usage:
   sorter unwatch FOLDER   stop watching FOLDER
   sorter status --json    folders, categories and recent moves as JSON (used by Rays)
   sorter config add|remove FOLDER
-  sorter config set-dest FOLDER CATEGORY PATH | clear-dest FOLDER CATEGORY | set-wait SECONDS | set-rename on|off";
+  sorter config set-dest FOLDER CATEGORY PATH | clear-dest FOLDER CATEGORY | set-wait SECONDS | set-rename on|off
+  sorter config add-rule PATTERN FOLDER | remove-rule PATTERN";
 mod config;
 mod status;
 use serde_json::{Value, json};
@@ -475,6 +476,13 @@ fn plan(p: &Path, index: &mut Index, root: &Path, rename: bool, layout: &config:
     let orig_stem = p.file_stem().unwrap().to_string_lossy().into_owned();
     let model = model_sub(p).is_some();
     let dup = if model { None } else { index.find_duplicate(p) };
+    let own = layout.user_rule(p);
+    if let (None, Some((cat, sub))) = (&dup, own) {
+        let cat_dir = layout.cat_dir(&cat);
+        let dir = if sub.is_empty() { cat_dir.clone() } else { cat_dir.join(&sub) };
+        let why = format!("your rule: {}", if sub.is_empty() { cat.clone() } else { format!("{cat}/{sub}") });
+        return Ok((dir, cat_dir, orig_stem, why, !layout.is_external(&cat)));
+    }
     match (dup, rule(p)) {
         (Some(orig), _) => {
             let rel = orig.parent().unwrap().strip_prefix(root).unwrap().to_path_buf();
@@ -604,6 +612,8 @@ fn main() {
                     Ok(n) => config::Edit::SetWait(n),
                     Err(_) => { eprintln!("set-wait needs a number of seconds"); std::process::exit(2) }
                 },
+                ["add-rule", p, f] => config::Edit::AddRule { pattern: p.to_string(), folder: f.to_string() },
+                ["remove-rule", p] => config::Edit::RemoveRule(p.to_string()),
                 _ => { eprintln!("{USAGE}"); std::process::exit(2) }
             };
             return match config::edit_file(&config_path, &edit) { Ok(()) => {}, Err(e) => { eprintln!("{e}"); std::process::exit(1) } };
@@ -760,6 +770,19 @@ mod tests {
             assert_eq!(rule(Path::new(f)), Some(("AI Models", sub)), "{f}");
         }
         assert_eq!(rule(Path::new("weights.bin")), None);
+    }
+
+    #[test]
+    fn own_rule_beats_built_in_rules_without_the_model() {
+        let root = std::env::temp_dir().join(format!("sorter-own-rule-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("tool_1.dmg");
+        fs::write(&file, "own rule").unwrap();
+        let doc = json!({"rules": [{"pattern": "tool_*", "folder": "Work/Tools"}]});
+        let mut index = Index::load(&root, root.join(".hash-index.json"));
+        let planned = plan(&file, &mut index, &root, true, &config::Layout::new(&root, &doc), |_| panic!("model called")).unwrap();
+        assert_eq!((planned.0, planned.2.as_str(), planned.3.as_str()), (root.join("Work/Tools"), "tool_1", "your rule: Work/Tools"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

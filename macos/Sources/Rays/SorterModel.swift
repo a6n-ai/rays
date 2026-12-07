@@ -6,6 +6,39 @@ struct SorterStatus: Decodable, Equatable, Sendable {
     let recent: [SorterMove]
     let waitSeconds: Int?
     let renameFiles: Bool?
+    let waiting: [SorterWaiting]?
+    let rules: [SorterRule]?
+}
+
+struct SorterRule: Decodable, Equatable, Sendable {
+    let pattern: String
+    let folder: String
+}
+
+struct SorterWaiting: Decodable, Equatable, Sendable {
+    let file: String
+    let folder: String
+    let reason: String
+
+    var explanation: String {
+        reason.contains("model is not available") ? "Waiting for Apple's on-device model" : reason
+    }
+}
+
+/// A rule being typed under "Your rules". A file that is waiting to be sorted can fill in the pattern.
+struct SorterRuleDraft: Equatable {
+    var pattern = ""
+    var folder = ""
+    /// Goes up each time a file fills the draft, so the folder field takes the cursor.
+    var filled = 0
+
+    /// A pattern for files named like `name`: each run of numbers, with the separators between runs, becomes one `*`.
+    static func pattern(for name: String) -> String {
+        let file = name as NSString
+        let stem = file.deletingPathExtension
+            .replacingOccurrences(of: "[0-9]+([-_. ]+[0-9]+)*", with: "*", options: .regularExpression)
+        return file.pathExtension.isEmpty ? stem : "\(stem).\(file.pathExtension)"
+    }
 }
 
 struct SorterFolder: Decodable, Identifiable, Equatable, Sendable {
@@ -50,6 +83,7 @@ final class SorterModel {
     static let unavailableMessage = "The sorter isn't available in this build."
 
     private(set) var status: SorterStatus?
+    var ruleDraft = SorterRuleDraft()
     private(set) var loadFailed = false
     private(set) var busy = false
     private(set) var error: String?
@@ -133,6 +167,14 @@ final class SorterModel {
         (10, "10 seconds (Recommended)"), (30, "30 seconds"), (60, "1 minute"),
         (300, "5 minutes"), (900, "15 minutes"), (3600, "1 hour"),
     ]
+
+    func addRule(pattern: String, folder: String) async -> Bool {
+        await perform(["config", "add-rule", pattern, folder]).status == 0
+    }
+
+    func removeRule(_ pattern: String) async {
+        _ = await perform(["config", "remove-rule", pattern])
+    }
 
     func setRename(_ on: Bool) async {
         _ = await perform(["config", "set-rename", on ? "on" : "off"])

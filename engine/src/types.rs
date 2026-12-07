@@ -19,6 +19,9 @@ pub struct EngineConfig {
     /// Hugging Face site; `None` means https://huggingface.co. Tests point it at a local server.
     #[uniffi(default = None)]
     pub hf_base: Option<String>,
+    /// A proxy for every download, as http://, https://, socks5:// or socks5h://host:port; `None` follows the system.
+    #[uniffi(default = None)]
+    pub proxy: Option<String>,
 }
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]

@@ -8,6 +8,10 @@ uniffi::setup_scaffolding!();
 #[cfg(feature = "full")]
 mod api;
 #[cfg(feature = "full")]
+mod disk;
+#[cfg(feature = "full")]
+mod proxy;
+#[cfg(feature = "full")]
 pub mod download;
 #[cfg(feature = "full")]
 pub mod events;

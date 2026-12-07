@@ -36,11 +36,14 @@ Sorting runs on your Mac with Apple's on-device model. Nothing is uploaded.
 
 Open **Sorter** in the sidebar. The page card has **Add folder…**, **Sort all now** and a **⋯** menu. Below it, the folding **Settings** card has:
 
-- **On-device AI**: shows whether Apple Intelligence is ready.
+- **On-device AI**: shows that Apple Intelligence is ready. While it isn't, this status moves above the Settings card, and watched folders show **Sorting by type only**.
 - **Sort new files after**: how long Rays waits after a file arrives, so you can open or move it first. 10 seconds is recommended.
 - **Rename files from their content**: gives files clear names from what is inside them. Turn it off to keep original names; files are still sorted.
+- **Remove sorter**: **Remove…** stops sorting every folder.
+- **Your rules**: a file name pattern, where `*` matches anything, and a folder inside the watched folder, such as `report_*.csv` to `Work/Billing`. A pattern of `from:github.com` matches files that came from that site or its sub-domains, read from the file's Where-from attribute: use it with `Dev/Github` to file everything from GitHub together. They come before the built-in rules, keep the file name and need no AI. Duplicates are still set aside first.
+- **Cleaner**, its own page in the sidebar: lists duplicates and installers older than 30 days in your watched folders. Tick what you want and move it to the Trash.
+- **Not sorted yet**: files the sorter skipped that are still in a watched folder, with the reason. The **+** button on a file fills in a rule for files named like it; type the folder and add it.
 - **Watched folders**, below the Settings card: the folders Rays watches. A row's menu has **Sort now**, **Show in Finder** and **Stop watching…**. Use **Add folder…** in the page card to add more.
-- **Remove sorter…**: red text at the bottom of the page. It stops sorting every folder.
 
 Files that were in a folder before you added it stay where they are. To sort those too, run `dl sort FOLDER --all`.
 

@@ -39,7 +39,7 @@ enum AIReadiness: Equatable {
         switch self {
         case .ready: "Sorting runs on your Mac with Apple's model. Nothing is uploaded."
         case .notEnabled: "Sorting uses Apple's on-device model. Turn on Apple Intelligence and accept its terms in System Settings."
-        case .downloading: "Sorting starts working when the download finishes. Keep your Mac on power and Wi-Fi."
+        case .downloading: "AI sorting starts working when the download finishes. Keep your Mac on power and Wi-Fi."
         case .notEligible: "Sorting needs a Mac with Apple silicon that supports Apple Intelligence."
         case .toolMissing: "Update macOS to get the fm command that sorting uses."
         case .unknown(let reason): "macOS reports: \(reason)."
@@ -101,7 +101,7 @@ struct AIStatusRow: View {
 
     var body: some View {
         SettingRow(title: readiness.title, hint: readiness.hint, status: status) {
-            if readiness == .notEnabled {
+            if readiness == .notEnabled || readiness == .downloading {
                 Button("Open System Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
                         NSWorkspace.shared.open(url)

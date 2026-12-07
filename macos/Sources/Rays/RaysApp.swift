@@ -1,4 +1,5 @@
 import AppKit
+import CoreSpotlight
 import SwiftUI
 
 @main
@@ -145,6 +146,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.post(name: .openMainWindow, object: nil)
     }
 
+    /// A download picked in Spotlight shows its file in Finder.
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == SpotlightHistory.activity,
+              let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              let id = SpotlightHistory.jobID(identifier) else { return false }
+        if let job = model.jobs.first(where: { $0.id == id }) { model.reveal(job) }
+        return true
+    }
+
     /// Puts Rays back in the Dock and in front, for a window opened from the menu bar.
     static func showInDock() {
         NSApp.setActivationPolicy(.regular)
@@ -173,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func downloadWithRays(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         var links: [String] = []
         if let urls = pboard.readObjects(forClasses: [NSURL.self]) as? [URL] {
-            links += urls.filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }.map(\.absoluteString)
+            links += urls.filter { ["http", "https", "ftp"].contains($0.scheme?.lowercased() ?? "") }.map(\.absoluteString)
         }
         if let text = pboard.string(forType: .string) {
             links += Links.inText(text)

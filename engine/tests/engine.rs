@@ -182,6 +182,7 @@ fn config(root: &Path, max_running: u32) -> EngineConfig {
         connections: 1,
         speed_limit: 0,
         hf_base: None,
+        proxy: None,
     }
 }
 
@@ -506,12 +507,12 @@ fn socket_add_list_and_garbage() {
     stream.set_read_timeout(Some(WAIT)).expect("read timeout");
     let mut reader = BufReader::new(stream.try_clone().expect("clone socket"));
 
-    let add = serde_json::json!({"op": "add", "urls": [origin.url("/file/x.bin"), "ftp://bad"]}).to_string();
+    let add = serde_json::json!({"op": "add", "urls": [origin.url("/file/x.bin"), "gopher://bad"]}).to_string();
     let reply = ask(&mut stream, &mut reader, &add);
     assert!(reply.ok);
     assert_eq!(reply.added.len(), 1, "{reply:?}");
     assert_eq!(reply.rejected.len(), 1, "{reply:?}");
-    assert_eq!(reply.rejected[0].url, "ftp://bad");
+    assert_eq!(reply.rejected[0].url, "gopher://bad");
     let id = reply.added[0].id;
 
     let list = ask(&mut stream, &mut reader, r#"{"op":"list"}"#);

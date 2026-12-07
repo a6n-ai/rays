@@ -2,7 +2,9 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub enum Edit {
     Add(String),
@@ -11,6 +13,84 @@ pub enum Edit {
     ClearDest { folder: String, category: String },
     SetWait(u64),
     SetRename(bool),
+    AddRule { pattern: String, folder: String },
+    RemoveRule(String),
+}
+
+/// A user's own rule: files whose name matches `pattern` go to `folder`, inside the watched folder.
+#[derive(Debug, PartialEq)]
+pub struct Rule {
+    pub pattern: String,
+    pub folder: String,
+}
+
+/// A destination relative to the watched folder, tidied. None if it is empty or could leave the folder.
+fn relative_folder(folder: &str) -> Option<String> {
+    let folder = folder.trim().trim_end_matches('/');
+    let inside = !folder.is_empty() && folder.split('/').all(|part| !matches!(part.trim(), "" | "." | ".."));
+    inside.then(|| folder.to_string())
+}
+
+/// sorter.json can be edited by hand, so each rule is checked again as it is read.
+pub fn rules(doc: &Value) -> Vec<Rule> {
+    doc["rules"].as_array().into_iter().flatten()
+        .filter_map(|r| Some(Rule { pattern: r["pattern"].as_str()?.to_string(), folder: relative_folder(r["folder"].as_str()?)? }))
+        .collect()
+}
+
+/// The site a `from:site` rule names, tidied: lower case, without a scheme, `www.` or path. None if it is not a host name.
+fn rule_site(pattern: &str) -> Option<String> {
+    let rest = pattern.trim().to_lowercase().strip_prefix("from:")?.trim().to_string();
+    let rest = rest.split_once("://").map_or(rest.as_str(), |(_, after)| after);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default().trim_end_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let valid = !host.is_empty() && host.split('.').all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    valid.then(|| host.to_string())
+}
+
+/// Sites a downloaded file came from: every link in its Where-from attribute (a browser records the file's link and the page's).
+/// Browsers write the attribute as a binary plist and Rays as XML, so `plutil` reads both. Empty when there is none.
+fn sites_of(path: &Path) -> Vec<String> {
+    let Ok(hex) = Command::new("/usr/bin/xattr").args(["-px", "com.apple.metadata:kMDItemWhereFroms"]).arg(path).output() else { return Vec::new() };
+    if !hex.status.success() {
+        return Vec::new();
+    }
+    let digits: Vec<u8> = hex.stdout.iter().copied().filter(u8::is_ascii_hexdigit).collect();
+    let bytes: Vec<u8> = digits.as_chunks::<2>().0.iter().filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect();
+    let Ok(mut child) = Command::new("/usr/bin/plutil").args(["-convert", "json", "-o", "-", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Vec::new() };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(&bytes);
+    }
+    let Ok(out) = child.wait_with_output() else { return Vec::new() };
+    let links: Vec<String> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    links.iter().filter_map(|link| host_of(link)).collect()
+}
+
+fn host_of(link: &str) -> Option<String> {
+    let after = link.split_once("://")?.1;
+    let authority = after.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(h, _)| h);
+    (!host.is_empty()).then(|| host.to_lowercase())
+}
+
+/// The site itself or any of its sub-domains, never a name that merely ends with the same letters.
+fn on_site(host: &str, site: &str) -> bool {
+    host == site || host.strip_suffix(site).is_some_and(|front| front.ends_with('.'))
+}
+
+/// `*` matches any run of characters; case is ignored.
+fn glob(pattern: &str, name: &str) -> bool {
+    let (pattern, name) = (pattern.to_lowercase(), name.to_lowercase());
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = name.strip_prefix(parts.next().unwrap_or_default()) else { return false };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else { return rest.is_empty() };
+    for part in parts {
+        let Some(at) = rest.find(part) else { return false };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
 }
 
 /// Whether the model may give files new names from their content (on unless turned off).
@@ -65,6 +145,26 @@ pub fn apply(doc: &mut Value, edit: &Edit) -> Result<(), String> {
             doc["rename_files"] = json!(on);
             return Ok(());
         }
+        Edit::AddRule { pattern, folder } => {
+            let mut pattern = pattern.trim().to_string();
+            if pattern.is_empty() {
+                return Err("a rule needs a file name pattern".into());
+            }
+            if pattern.to_lowercase().starts_with("from:") {
+                let site = rule_site(&pattern).ok_or("a from: rule needs a site, like from:github.com")?;
+                pattern = format!("from:{site}");
+            }
+            let pattern = pattern.as_str();
+            let folder = relative_folder(folder).ok_or("a rule's folder must be a name inside the watched folder, like Work/Billing")?;
+            let mut list = without_rule(doc, pattern);
+            list.push(json!({"pattern": pattern, "folder": folder}));
+            doc["rules"] = json!(list);
+            return Ok(());
+        }
+        Edit::RemoveRule(pattern) => {
+            doc["rules"] = json!(without_rule(doc, pattern));
+            return Ok(());
+        }
         _ => {}
     }
     let folders = doc["folders"].as_array_mut().ok_or("no folders array")?;
@@ -89,7 +189,7 @@ pub fn apply(doc: &mut Value, edit: &Edit) -> Result<(), String> {
             }
             dests[category.as_str()] = json!(dest);
         }
-        Edit::SetWait(_) | Edit::SetRename(_) => unreachable!("handled above"),
+        Edit::SetWait(_) | Edit::SetRename(_) | Edit::AddRule { .. } | Edit::RemoveRule(_) => unreachable!("handled above"),
         Edit::ClearDest { folder, category } => {
             if let Some(i) = find(folders, folder)
                 && let Some(dests) = folders[i]["destinations"].as_object_mut()
@@ -99,6 +199,10 @@ pub fn apply(doc: &mut Value, edit: &Edit) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn without_rule(doc: &Value, pattern: &str) -> Vec<Value> {
+    doc["rules"].as_array().into_iter().flatten().filter(|r| r["pattern"].as_str() != Some(pattern)).cloned().collect()
 }
 
 pub fn edit_file(path: &Path, edit: &Edit) -> Result<(), String> {
@@ -111,6 +215,7 @@ pub fn edit_file(path: &Path, edit: &Edit) -> Result<(), String> {
 pub struct Layout {
     pub root: PathBuf,
     dests: HashMap<String, PathBuf>,
+    rules: Vec<Rule>,
 }
 
 impl Layout {
@@ -127,7 +232,20 @@ impl Layout {
                 (cat.as_str() != crate::ARCHIVE && dest.is_absolute()).then(|| (cat.clone(), dest))
             })
             .collect();
-        Layout { root: root.to_path_buf(), dests }
+        Layout { root: root.to_path_buf(), dests, rules: rules(doc) }
+    }
+
+    /// Category and subfolder from the first of the user's rules that matches the file name or the site it came from.
+    /// The Where-from attribute is read only when a `from:` rule exists.
+    pub fn user_rule(&self, path: &Path) -> Option<(String, String)> {
+        let name = path.file_name()?.to_string_lossy();
+        let mut sites: Option<Vec<String>> = None;
+        let rule = self.rules.iter().find(|r| match rule_site(&r.pattern) {
+            Some(site) => sites.get_or_insert_with(|| sites_of(path)).iter().any(|host| on_site(host, &site)),
+            None => glob(&r.pattern, &name),
+        })?;
+        let (cat, sub) = rule.folder.split_once('/').unwrap_or((&rule.folder, ""));
+        Some((cat.to_string(), sub.to_string()))
     }
 
     pub fn cat_dir(&self, cat: &str) -> PathBuf {
@@ -142,6 +260,61 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_rules_match_names_with_stars_and_stay_inside_the_folder() {
+        let mut doc = json!({"folders": []});
+        let add = |p: &str, f: &str| Edit::AddRule { pattern: p.into(), folder: f.into() };
+        apply(&mut doc, &add("SSFB_BILL_*.csv", "Work/Old")).unwrap();
+        apply(&mut doc, &add("SSFB_BILL_*.csv", "Work/Billing/")).unwrap();
+        let layout = Layout::new(Path::new("/d"), &doc);
+        assert_eq!(layout.user_rule(Path::new("/d/ssfb_bill_2026.CSV")), Some(("Work".into(), "Billing".into())));
+        assert_eq!(layout.user_rule(Path::new("/d/SSFB_BILL_2026.csv.bak")), None);
+        for bad in ["", "/etc", "../x", "Work/../..", "."] {
+            assert!(apply(&mut doc, &add("*", bad)).is_err(), "{bad}");
+        }
+        assert!(apply(&mut doc, &add(" ", "Work")).is_err());
+        apply(&mut doc, &Edit::RemoveRule("SSFB_BILL_*.csv".into())).unwrap();
+        assert_eq!(rules(&doc), vec![]);
+        assert!(glob("a*b*c", "aXbYbZc") && !glob("a*a", "a") && glob("*", ""));
+    }
+
+    /// A file whose Where-from holds `links`, written as a binary plist the way a browser does.
+    fn downloaded_from(dir: &Path, name: &str, links: &[&str]) -> PathBuf {
+        let file = dir.join(name);
+        fs::write(&file, b"x").unwrap();
+        let items: String = links.iter().map(|l| format!("<string>{l}</string>")).collect();
+        let xml = dir.join(format!("{name}.xml"));
+        fs::write(&xml, format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><array>{items}</array></plist>")).unwrap();
+        assert!(Command::new("/usr/bin/plutil").args(["-convert", "binary1"]).arg(&xml).status().unwrap().success());
+        let hex: String = fs::read(&xml).unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(Command::new("/usr/bin/xattr").args(["-wx", "com.apple.metadata:kMDItemWhereFroms", &hex]).arg(&file).status().unwrap().success());
+        file
+    }
+
+    #[test]
+    fn from_rules_match_the_site_or_its_subdomains_in_either_link_of_a_browser_download() {
+        let dir = tmp("from");
+        let mut doc = json!({"folders": []});
+        let add = |p: &str, f: &str| Edit::AddRule { pattern: p.into(), folder: f.into() };
+        apply(&mut doc, &add("From: https://www.GitHub.com/some/page", "Dev/Github")).unwrap();
+        assert_eq!(rules(&doc)[0].pattern, "from:github.com");
+        for bad in ["from:", "from:///", "from:bad host", "from:a..b"] {
+            assert!(apply(&mut doc, &add(bad, "Dev")).is_err(), "{bad}");
+        }
+        let layout = Layout::new(Path::new("/d"), &doc);
+        let dev = Some(("Dev".to_string(), "Github".to_string()));
+        let asset = downloaded_from(&dir, "a.zip", &["https://objects.githubusercontent.com/a.zip", "https://github.com/o/r/releases"]);
+        assert_eq!(layout.user_rule(&asset), dev);
+        let api = downloaded_from(&dir, "b.json", &["https://api.github.com/x"]);
+        assert_eq!(layout.user_rule(&api), dev);
+        let fake = downloaded_from(&dir, "c.zip", &["https://evilgithub.com/c.zip"]);
+        assert_eq!(layout.user_rule(&fake), None);
+        let none = dir.join("d.zip");
+        fs::write(&none, b"x").unwrap();
+        assert_eq!(layout.user_rule(&none), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sorter-config-{name}-{}", std::process::id()));

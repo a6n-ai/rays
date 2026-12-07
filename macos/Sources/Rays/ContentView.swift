@@ -26,6 +26,8 @@ struct ContentView: View {
                     let path = lastFolder
                     if path == "sorter" {
                         destination = .sorter
+                    } else if path == "cleaner" {
+                        destination = .cleaner
                     } else if path == "cloud" {
                         destination = .cloud
                     } else if path == "schedules" {
@@ -68,6 +70,7 @@ struct ContentView: View {
                     switch new {
                     case .folder(let url)?: lastFolder = url.path(percentEncoded: false)
                     case .sorter?: lastFolder = "sorter"
+                    case .cleaner?: lastFolder = "cleaner"
                     case .cloud?: lastFolder = "cloud"
                     case .models?: lastFolder = "models"
                     case .queues?: lastFolder = "queues"
@@ -153,6 +156,8 @@ struct ContentView: View {
                     FolderView(root: EngineModel.downloadsURL, folder: folder) { destination = .downloads }
                 case .sorter?:
                     SorterView()
+                case .cleaner?:
+                    CleanerPage()
                 case .cloud?:
                     CloudView()
                 case .models?:
@@ -226,6 +231,9 @@ struct DownloadsHeroActions: View {
                         }
                     }
                 }
+                Button("Show latest download in Finder") { model.revealLatest() }
+                    .disabled(!hasFinished)
+                Button("Last 7 days of downloads in Finder") { model.openLatestSearch() }
                 Button("Open Downloads folder in Finder") { NSWorkspace.shared.open(EngineModel.downloadsURL) }
             }
         }

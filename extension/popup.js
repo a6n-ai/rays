@@ -16,6 +16,12 @@ function show(kind, headline, detail = "") {
   $("detail").textContent = detail;
 }
 
+// A helper that passes logins on rejects malformed headers; an older one ignores them and answers ok. Adds nothing.
+async function dropsLogins() {
+  const { reply, error } = await native({ urls: [], headers: "probe", version: chrome.runtime.getManifest().version });
+  return !error && reply.ok === true;
+}
+
 async function check() {
   // "urls": [] keeps an older helper, which only adds links, answering ok.
   const { reply, error } = await native({ ping: true, urls: [], version: chrome.runtime.getManifest().version });
@@ -33,6 +39,9 @@ async function check() {
   } else {
     // An older Rays helper answers without saying whether the app runs.
     show("ok", "Connected to Rays", "Update the Rays app to see downloads in progress here.");
+  }
+  if (!error && (await chrome.permissions.contains(LOGIN)) && (await dropsLogins())) {
+    show("warn", "Update the Rays app", "This version ignores site logins, so downloads that need sign-in fail.");
   }
 }
 
@@ -81,6 +90,7 @@ chrome.permissions.contains(LOGIN).then((on) => { $("logins").checked = on; });
 $("logins").addEventListener("change", async () => {
   const box = $("logins");
   box.checked = box.checked ? await chrome.permissions.request(LOGIN) : !(await chrome.permissions.remove(LOGIN));
+  check();
 });
 // Rays installs the helper for every browser when the browser hands it this link (it asks "Open Rays?" first).
 $("install").addEventListener("click", () => {

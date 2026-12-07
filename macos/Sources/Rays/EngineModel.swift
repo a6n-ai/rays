@@ -121,13 +121,16 @@ final class EngineModel {
                 socketPath: socket.path(percentEncoded: false),
                 maxRunning: UInt32(min(10, max(1, defaults.integer(forKey: SettingsKey.maxRunning)))),
                 connections: UInt32(min(16, max(1, defaults.integer(forKey: SettingsKey.connections)))),
-                speedLimit: UInt64(max(0, defaults.integer(forKey: SettingsKey.speedLimit))))
+                speedLimit: UInt64(max(0, defaults.integer(forKey: SettingsKey.speedLimit))),
+                proxy: defaults.string(forKey: SettingsKey.proxy))
             let engine = try Engine(config: config)
             engine.setReplaceExisting(on: defaults.bool(forKey: SettingsKey.replaceExisting))
+            engine.setCheckSums(on: defaults.object(forKey: SettingsKey.checkSums) as? Bool ?? true)
             self.engine = engine
             hasHFToken = engine.hasHfToken()
             allJobs = engine.snapshot()
             allJobs.forEach(track)
+            SpotlightHistory.add(allJobs)
             buckets = engine.buckets()
             queues = engine.queues()
             runs = engine.queueRuns(limit: UInt32(Self.runLimit))
@@ -279,6 +282,11 @@ final class EngineModel {
     func setMaxRunning(_ count: Int) {
         defaults.set(count, forKey: SettingsKey.maxRunning)
         engine?.setMaxRunning(n: UInt32(count))
+    }
+
+    func setCheckSums(_ on: Bool) {
+        defaults.set(on, forKey: SettingsKey.checkSums)
+        engine?.setCheckSums(on: on)
     }
 
     func setReplaceExisting(_ on: Bool) {
@@ -549,6 +557,47 @@ final class EngineModel {
         engine?.shutdown()
     }
 
+    /// One place for everything a finished row triggers, so a download that finishes before its first event is not missed.
+    private func didFinish(_ job: JobView) {
+        notifier.note(job)
+        tagIfWanted(job)
+        unpackIfWanted(job)
+        runCommandIfWanted(job)
+        SpotlightHistory.add([job])
+    }
+
+    private func tagIfWanted(_ job: JobView) {
+        let defaults = UserDefaults.standard
+        let tags = FinderTags.names(link: job.url, rays: defaults.bool(forKey: SettingsKey.tagRays), site: defaults.bool(forKey: SettingsKey.tagSite))
+        guard job.isDone, !tags.isEmpty, let path = job.finishedPath else { return }
+        FinderTags.add(tags, to: URL(filePath: path))
+    }
+
+    /// The folder holding the most recent finished download, for the "Show latest download" menu item.
+    func revealLatest() {
+        let files = jobs.filter(\.isDone).compactMap { locate($0) }
+        if let latest = FinderTags.newest(files) {
+            NSWorkspace.shared.activateFileViewerSelecting([latest])
+        } else {
+            notice = "No finished downloads to show yet."
+        }
+    }
+
+    func openLatestSearch() {
+        if !FinderTags.openLatestSearch(in: Self.downloadsURL) { notice = "Couldn't open the search in Finder." }
+    }
+
+    private func runCommandIfWanted(_ job: JobView) {
+        let defaults = UserDefaults.standard
+        guard job.isDone, defaults.bool(forKey: SettingsKey.runCommand), let path = job.finishedPath,
+              let program = defaults.string(forKey: SettingsKey.commandPath), !program.isEmpty else { return }
+        Task {
+            if let reason = await AfterDownload.run(program, file: URL(filePath: path), name: job.name, link: job.url) {
+                notice = "Your program failed for \(job.name): \(reason)"
+            }
+        }
+    }
+
     private func unpackIfWanted(_ job: JobView) {
         let defaults = UserDefaults.standard
         guard job.isDone, defaults.bool(forKey: SettingsKey.unpackArchives), let path = job.finishedPath else { return }
@@ -568,21 +617,16 @@ final class EngineModel {
         case .upsert(let job):
             if job.isActive { runningSince[job.id] = runningSince[job.id] ?? Date() } else { runningSince[job.id] = nil }
             if let index = allJobs.firstIndex(where: { $0.id == job.id }) {
-                if job.isFinished && !allJobs[index].isFinished {
-                    notifier.note(job)
-                    unpackIfWanted(job)
-                }
+                if job.isFinished && !allJobs[index].isFinished { didFinish(job) }
                 allJobs[index] = job
             } else {
                 allJobs.append(job)
                 // A small download can finish before its first event; the start-up snapshot never comes through here.
-                if job.isFinished {
-                    notifier.note(job)
-                    unpackIfWanted(job)
-                }
+                if job.isFinished { didFinish(job) }
             }
             track(job)
         case .removed(let id):
+            SpotlightHistory.remove([id])
             runningSince[id] = nil
             files.forget(id)
             pendingRemoval.remove(id)
@@ -640,6 +684,12 @@ enum SettingsKey {
     static let clipboard = "offersCopiedLinks"
     static let notifyDone = "notifiesWhenDone"
     static let unpackArchives = "unpackArchives"
+    static let proxy = "downloadProxyLink"
+    static let checkSums = "checksSiteChecksumFiles"
+    static let tagRays = "tagsDownloadsRays"
+    static let tagSite = "tagsDownloadsSite"
+    static let runCommand = "runsCommandWhenDone"
+    static let commandPath = "commandWhenDonePath"
     static let mcpHTTP = "runsMCPHTTPServer"
     static let trashUnpackedArchive = "trashUnpackedArchive"
     static let queueDefaultMaxRunning = "queueDefaultMaxRunning"
@@ -715,12 +765,12 @@ enum Links {
         return (urls, extra.isEmpty ? [] : urls.map { extra[$0] ?? [] })
     }
 
-    /// Every http(s) or s3 link in pasted text, in order, without repeats. Handles the usual ways links get
+    /// Every http(s), ftp or s3 link in pasted text, in order, without repeats. Handles the usual ways links get
     /// copied: one per line, separated by spaces, commas, semicolons or tabs (CSV and spreadsheet cells),
     /// quoted, inside Markdown `[name](url)` or HTML `href="url"`, and links pasted back to back.
     static func inText(_ text: String) -> [String] {
         // A link runs until whitespace, a quote, or a bracket; a new "http" also starts a new link.
-        let pattern = #"(?:https?|s3)://[^\s"'<>\[\]{}|\\^`]+?(?=(?:https?|s3)://|[\s"'<>\[\]{}|\\^`]|$)"#
+        let pattern = #"(?:https?|(?<![A-Za-z])ftp|s3)://[^\s"'<>\[\]{}|\\^`]+?(?=(?:https?|ftp|s3)://|[\s"'<>\[\]{}|\\^`]|$)"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
         var seen = Set<String>()
         return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in

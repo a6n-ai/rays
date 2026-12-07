@@ -428,6 +428,7 @@ fn engine_in(root: &Path) -> Arc<Engine> {
         connections: 1,
         speed_limit: 0,
         hf_base: None,
+        proxy: None,
     })
     .unwrap()
 }

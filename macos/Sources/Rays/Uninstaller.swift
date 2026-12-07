@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 /// Removes everything Rays set up outside its bundle, then moves the app to the Trash.
@@ -18,6 +19,9 @@ enum Uninstaller {
         await sorter.refresh()
         for folder in sorter.status?.folders ?? [] { await sorter.remove(folder) }
         if let error = sorter.error { problems.append("Sorter: \(error)") }
+
+        SpotlightHistory.removeAll()
+        try? await SMAppService.mainApp.unregister() // throws when Open at login was never on
 
         for browser in BrowserCheck.browsers {
             try? BrowserCheck.removeHelper(browser) // a browser without a helper has nothing to remove

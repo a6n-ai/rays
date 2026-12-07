@@ -71,6 +71,25 @@ pub fn recent_moves(log: &Path) -> Vec<Move> {
     moves
 }
 
+/// Files the sorter skipped that are still there, newest first, each with its latest reason.
+pub fn waiting(log: &Path, folders: &[String]) -> Vec<Value> {
+    let text = fs::read_to_string(log).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    text.lines().rev()
+        .filter_map(|line| {
+            let (ts, rest) = line.split_once(' ')?;
+            ts.parse::<f64>().ok()?;
+            rest.strip_prefix("skip ")?.split_once(": ")
+        })
+        .filter(|(name, _)| seen.insert(name.to_string()))
+        .filter_map(|(name, reason)| {
+            let folder = folders.iter().find(|f| Path::new(f).join(name).is_file())?;
+            Some(json!({"file": name, "folder": folder, "reason": reason}))
+        })
+        .take(RECENT)
+        .collect()
+}
+
 pub fn status_json(home: &Path, doc: &Value, state_dir: &Path, categories: &[(&str, &str)]) -> Value {
     let watches = watches(&home.join("Library/LaunchAgents"));
     let configured = doc["folders"].as_array().into_iter().flatten();
@@ -112,7 +131,9 @@ pub fn status_json(home: &Path, doc: &Value, state_dir: &Path, categories: &[(&s
     }).collect();
 
     let categories: Vec<Value> = categories.iter().map(|(n, d)| json!({"name": n, "description": d})).collect();
-    json!({"folders": folders, "categories": categories, "recent": recent,
+    let waiting = waiting(&state_dir.join("sorter.log"), &paths);
+    json!({"folders": folders, "categories": categories, "recent": recent, "waiting": waiting,
+           "rules": crate::config::rules(doc).iter().map(|r| json!({"pattern": r.pattern, "folder": r.folder})).collect::<Vec<_>>(),
            "wait_seconds": crate::config::wait_secs(doc), "rename_files": crate::config::rename_files(doc)})
 }
 
@@ -139,6 +160,16 @@ mod tests {
         assert!(parse_move("1763300003 learned: a -> Work/Y").is_none());
         assert!(parse_move("timing a.pdf: cache 0ms").is_none());
         assert!(parse_move("1763300004 skip a.pdf: no JSON from fm").is_none());
+    }
+
+    #[test]
+    fn waiting_lists_skipped_files_still_in_a_watched_folder() {
+        let dir = tmp("waiting");
+        fs::write(dir.join("a.csv"), "x").unwrap();
+        let log = dir.join("sorter.log");
+        fs::write(&log, "1 skip a.csv: old\n2 skip gone.csv: no JSON from fm\n3 skip a.csv: no JSON from fm: Error: x\ntiming a.csv: 0ms\n").unwrap();
+        let roots = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(waiting(&log, &roots), vec![json!({"file": "a.csv", "folder": roots[0], "reason": "no JSON from fm: Error: x"})]);
     }
 
     #[test]

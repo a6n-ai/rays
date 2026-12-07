@@ -63,7 +63,7 @@ final class ClipboardWatcher: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static func looksLikeDownload(_ link: String) -> Bool {
         guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return false }
         if scheme == "s3" { return !url.path().isEmpty && url.path() != "/" }
-        guard scheme == "http" || scheme == "https" else { return false }
+        guard ["http", "https", "ftp"].contains(scheme) else { return false }
         let name = url.lastPathComponent.lowercased()
         return downloadTypes.contains(where: { name.hasSuffix(".\($0)") })
     }

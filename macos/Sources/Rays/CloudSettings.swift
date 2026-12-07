@@ -81,33 +81,43 @@ struct BucketsForm: View {
     }
 
     @ViewBuilder private var addBucketRows: some View {
-        Text("Add a bucket").font(.subheadline.weight(.semibold))
-        Picker("Provider", selection: $providerID) {
-            ForEach(model.providers, id: \.id) { preset in
-                Label { Text(preset.name) } icon: { Image(systemName: ProviderIcon.style(preset.id).0) }
-                    .tag(preset.id)
+        SettingRow(title: "Add a bucket", hint: "Any S3-compatible storage.") {
+            Picker("Provider", selection: $providerID) {
+                ForEach(model.providers, id: \.id) { preset in
+                    Label { Text(preset.name) } icon: { Image(systemName: ProviderIcon.style(preset.id).0) }
+                        .tag(preset.id)
+                }
             }
+            .labelsHidden()
+            .fixedSize()
         }
-        TextField("Bucket name", text: $name)
+        fieldRow("Bucket name") { TextField("Bucket name", text: $name) }
         if let label = preset?.fieldLabel {
-            TextField(label, text: $field)
+            fieldRow(label) { TextField(label, text: $field) }
         }
-        TextField("Region", text: $region, prompt: Text(preset?.regionHint ?? ""))
-        TextField("Endpoint", text: $endpoint, prompt: Text("https://s3.example.com"))
-        Toggle("Path-style addressing", isOn: $pathStyle)
-        TextField("Access key ID", text: $keyID)
-        SecureField("Secret access key", text: $secret)
-        HStack {
-            if let error { ErrorLine(text: error) }
-            Spacer()
+        fieldRow("Region") { TextField("Region", text: $region, prompt: Text(preset?.regionHint ?? "")) }
+        fieldRow("Endpoint") { TextField("Endpoint", text: $endpoint, prompt: Text("https://s3.example.com")) }
+        SettingRow(title: "Path-style addressing") {
+            Toggle("Path-style addressing", isOn: $pathStyle).labelsHidden()
+        }
+        fieldRow("Access key ID") { TextField("Access key ID", text: $keyID) }
+        fieldRow("Secret access key") { SecureField("Secret access key", text: $secret) }
+        SettingRow(title: "Save bucket", hint: "The secret key is kept in your Keychain.") {
             if adding { ProgressView().controlSize(.small) }
             Button("Add bucket", action: add)
                 .disabled(!canAdd)
                 .keyboardShortcut(.defaultAction)
         }
-        Text("The secret key is kept in your Keychain.")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+        if let error { ErrorLine(text: error) }
+    }
+
+    private func fieldRow(_ title: String, @ViewBuilder field: () -> some View) -> some View {
+        SettingRow(title: title) {
+            field()
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 210)
+        }
     }
 
     private func detail(_ bucket: BucketConfig) -> String {
@@ -175,16 +185,19 @@ private struct AWSRows: View {
 
     var body: some View {
         Group {
-            Text("Your AWS CLI").font(.subheadline.weight(.semibold))
-            Picker("Profile", selection: $profile) {
-                ForEach(model.awsProfiles, id: \.self) { Text($0).tag($0) }
+            SettingRow(title: "Your AWS CLI", hint: "Rays keeps no keys. Only list and read access is used.") {
+                Picker("Profile", selection: $profile) {
+                    ForEach(model.awsProfiles, id: \.self) { Text($0).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
             if loading {
-                ProgressView().frame(maxWidth: .infinity)
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: LayoutMetrics.cardRowMinHeight)
             } else if let error {
                 ErrorLine(text: error)
             } else if found.isEmpty {
-                Text("No buckets in this profile.").foregroundStyle(.secondary)
+                noteRow("No buckets in this profile.")
             }
             ForEach(found, id: \.name) { bucket in
                 CloudRow(provider: "aws", title: bucket.name, detail: bucket.region) {
@@ -192,9 +205,6 @@ private struct AWSRows: View {
                         .disabled(adding != nil)
                 }
             }
-            Text("Rays keeps no keys. Only list and read access is used.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
         }
         .task(id: "\(profile)|\(model.awsFound[profile] == nil)") { await load() }
     }
@@ -245,18 +255,17 @@ private struct CloudflareRows: View {
     var body: some View {
         Group {
             if !checked {
-                Text("Cloudflare R2").font(.subheadline.weight(.semibold))
-                HStack { ProgressView().controlSize(.small); Text("Checking the cf login").foregroundStyle(.secondary) }
+                SettingRow(title: "Cloudflare R2", hint: "Checking the cf login") { ProgressView().controlSize(.small) }
             } else if let loadError, !loadError.contains("not found") {
-                Text("Cloudflare R2").font(.subheadline.weight(.semibold))
-                Text("Log in with cf auth login in Terminal to see your R2 buckets here.")
-                    .foregroundStyle(.secondary)
-                Text(loadError).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                SettingRow(title: "Cloudflare R2",
+                           hint: "Log in with cf auth login in Terminal to see your R2 buckets here.") { EmptyView() }
+                noteRow(loadError)
             } else if let account {
-                Text("Cloudflare R2 · \(account.name)").font(.subheadline.weight(.semibold))
+                SettingRow(title: "Cloudflare R2 · \(account.name)",
+                           hint: "The first Add creates a read-only R2 token in your Cloudflare account.") { EmptyView() }
                 if let error { ErrorLine(text: error) }
                 if account.buckets.isEmpty {
-                    Text("No R2 buckets in this account.").foregroundStyle(.secondary)
+                    noteRow("No R2 buckets in this account.")
                 }
                 ForEach(account.buckets, id: \.self) { bucket in
                     CloudRow(provider: "r2", title: bucket, detail: "Cloudflare R2") {
@@ -266,9 +275,6 @@ private struct CloudflareRows: View {
                         .disabled(adding != nil)
                     }
                 }
-                Text("The first Add creates a read-only R2 token in your Cloudflare account.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -285,6 +291,15 @@ private struct CloudflareRows: View {
             }
         }
     }
+}
+
+/// A line of explanation that is its own card row.
+private func noteRow(_ text: String) -> some View {
+    Text(text)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(2)
+        .frame(maxWidth: .infinity, minHeight: LayoutMetrics.cardRowMinHeight, alignment: .leading)
 }
 
 /// Trailing state of a found bucket: added, adding, or an Add button.

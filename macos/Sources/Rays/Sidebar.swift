@@ -3,6 +3,7 @@ import SwiftUI
 enum Destination: Hashable {
     case downloads
     case sorter
+    case cleaner
     case models
     case folder(URL)
     case cloud
@@ -69,6 +70,8 @@ struct SidebarView: View {
                     .tag(Destination.models)
                 SidebarLabel("Sorter", tile: .sorter)
                     .tag(Destination.sorter)
+                SidebarLabel("Cleaner", tile: .trash)
+                    .tag(Destination.cleaner)
                 SidebarLabel("Cloud", tile: .cloud)
                     .tag(Destination.cloud)
             }

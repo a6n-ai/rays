@@ -35,6 +35,7 @@ impl Engine {
             .enable_all()
             .thread_name("dl-engine")
             .build()?;
+        crate::proxy::configure(config.proxy.as_deref()).map_err(|msg| EngineError::InvalidUrl { msg })?;
         let store = Arc::new(Store::open(Path::new(&config.data_dir))?);
         let hub = Arc::new(EventHub::new());
         let hf_base = config.hf_base.unwrap_or_else(|| "https://huggingface.co".into()).trim_end_matches('/').to_owned();
@@ -262,6 +263,10 @@ impl Engine {
     /// Downloads started after this call replace a same-name file (moved to the Trash) instead of keeping both.
     pub fn set_replace_existing(&self, on: bool) {
         self.sched.set_replace_existing(on);
+    }
+    /// Downloads started after this call look for a checksum file the site publishes next to the link and verify against it.
+    pub fn set_check_sums(&self, on: bool) {
+        self.sched.set_check_sums(on);
     }
 
     pub fn snapshot(&self) -> Vec<JobView> {

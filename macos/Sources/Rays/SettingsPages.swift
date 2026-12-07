@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 /// App-wide settings as sidebar pages, after System Settings > General.
@@ -31,6 +32,7 @@ struct GeneralPage: View {
                 SettingRow(title: "Show in menu bar", hint: "Closing the window keeps Rays running.") {
                     Toggle("Show in menu bar", isOn: $showsMenuBar).labelsHidden()
                 }
+                OpenAtLoginRow()
             }
             CommandLineSection()
             UpdateSettingsSection()
@@ -38,6 +40,36 @@ struct GeneralPage: View {
         }
         .formStyle(.grouped)
         .navigationTitle("General")
+    }
+}
+
+/// macOS keeps this setting, so the row reads it back instead of storing its own copy.
+private struct OpenAtLoginRow: View {
+    @State private var status = SMAppService.mainApp.status
+    @State private var error: String?
+
+    var body: some View {
+        SettingRow(title: "Open at login", hint: status == .requiresApproval
+                   ? "Allow Rays under Login Items in System Settings."
+                   : "Queues and schedules run only while Rays is open.") {
+            if status == .requiresApproval {
+                Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+            }
+            Toggle("Open at login", isOn: Binding(get: { status == .enabled || status == .requiresApproval }, set: set))
+                .labelsHidden()
+        }
+        .onAppear { status = SMAppService.mainApp.status }
+        if let error { ErrorLine(text: error) }
+    }
+
+    private func set(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            error = nil
+        } catch {
+            self.error = "Couldn't change Open at login: \(error.localizedDescription)"
+        }
+        status = SMAppService.mainApp.status
     }
 }
 

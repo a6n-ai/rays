@@ -51,7 +51,7 @@ Each link is added to Rays and starts when a slot is free. One line per link:
 ```text
 added 12 https://github.com/a6n-ai/rays/releases/latest/download/Rays.dmg
 added 13 https://github.com/a6n-ai/rays/archive/refs/heads/main.zip
-rejected file:///etc/hosts: only http, https and s3 links
+rejected file:///etc/hosts: only http, https, ftp and s3 links
 ```
 
 ## List downloads

@@ -117,7 +117,27 @@ struct JobRow: View {
 
     /// One plain symbol button; everything else is in the context menu.
     @ViewBuilder private var trailing: some View {
-        if let primary { primaryButton(primary) }
+        HStack(spacing: 0) {
+            if let primary { primaryButton(primary) }
+            if job.isFailed { removeButton }
+        }
+    }
+
+    private var removeButton: some View {
+        Button { removeFromList() } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: LayoutMetrics.rowHitArea, height: LayoutMetrics.rowHitArea)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help("Remove \(job.name) from the list")
+        .accessibilityLabel("Remove \(job.name)")
+    }
+
+    private func removeFromList() {
+        if job.hasPartial { confirmRemove = true } else { model.removeUndoable([job]) }
     }
 
     private var subtitle: String {
@@ -231,7 +251,7 @@ struct JobRow: View {
                     : [Part("Deleted or moved out of Downloads")]
             }
         case .failed(let reason):
-            parts = [Part(job.linkExpired ? "Link expired" : Self.humanFailure(reason))]
+            parts = [Part(job.linkExpired ? "Link expired" : Self.humanFailure(reason, url: job.url, sentLogin: job.hasHeaders))]
         }
         if !job.resumable && (job.isActive || job.state == .paused) {
             parts.append(Part("Can't resume"))
@@ -246,11 +266,14 @@ struct JobRow: View {
     }
 
     /// Keeps the HTTP code in the text so the report can still be matched to the server log.
-    private static func humanFailure(_ reason: String) -> String {
+    static func humanFailure(_ reason: String, url: String, sentLogin: Bool) -> String {
         if let range = reason.range(of: "HTTP "), let code = Int(reason[range.upperBound...].prefix(3)) {
             switch code {
-            case 401: return "Needs a login (401)"
-            case 403: return "Access denied (403)"
+            // A bucket object is signed with keys; a browser login can't help it.
+            case 403 where url.hasPrefix("s3://"): return "Access denied (403)"
+            case 400, 401, 403:
+                return sentLogin ? "Sign-in refused (\(code)): add it again from your browser"
+                    : "May need sign-in (\(code)): turn on site logins in the browser extension, then add it again"
             case 404: return "Not found on the server (404)"
             case 410: return "No longer available (410)"
             case 429: return "The server is limiting requests (429)"
@@ -260,6 +283,9 @@ struct JobRow: View {
         }
         if reason.hasPrefix("request:") || reason.hasPrefix("timeout") { return "Couldn't reach the server" }
         if reason == "Checksum didn't match" { return "Checksum didn't match, file deleted" }
+        if reason.hasPrefix("Checksum didn't match the site") {
+            return "Doesn't match the site's checksum file, file deleted. Turn that check off in Downloads settings to keep such files"
+        }
         if reason.contains("size mismatch") { return "Download was incomplete" }
         return reason
     }
@@ -369,9 +395,7 @@ struct JobRow: View {
             Label("Move to Queue", systemImage: "list.bullet")
         }
         Divider()
-        Button(role: .destructive) {
-            if job.hasPartial { confirmRemove = true } else { model.removeUndoable([job]) }
-        } label: {
+        Button(role: .destructive) { removeFromList() } label: {
             Label(job.hasPartial ? "Remove…" : "Remove from list", systemImage: "minus.circle")
         }
         if model.locate(job) != nil {

@@ -21,6 +21,7 @@ Every other setting sits on the page it belongs to, in the folding **Settings** 
 - **Colour:** the accent colour. **Multicolour** gives each page's icon its own colour. Blue, purple, pink, red, orange, yellow, green and graphite use one colour for the icons.
 - **Sidebar icon size:** small, medium or large.
 - **Show in menu bar:** the Rays icon in the menu bar, with download progress and quick actions. While it is on, closing the window keeps Rays running.
+- **Open at login:** starts Rays when you log in. Queues and schedules run only while Rays is open.
 - **Command line tool:** **Install** puts the `dl` command that ships inside Rays on your PATH; **Remove** takes it off. It never replaces another program named `dl`.
 - **Updates:** your version and **Check for updates**, or **Update to** a new version, and whether Rays checks automatically. An update downloads the new version, checks it, replaces Rays and reopens it. This works without an administrator account: when Rays can't add files to Applications, it replaces its own files in place.
 - **Uninstall Rays…:** red text at the bottom of the page. **Uninstall** removes the sorter from every folder, the browser helpers and the `dl` command, then moves Rays to the Trash. **Uninstall and delete data** also removes history and settings. Only available when Rays is in Applications.

@@ -46,12 +46,15 @@ struct AddBar: View {
         let mirrors = split.mirrors.joined().count
         let cloud = links.filter { $0.lowercased().hasPrefix("s3://") }.count
         let hugging = links.filter { URL(string: $0)?.host()?.lowercased().hasSuffix("huggingface.co") == true }.count
+        let known = Set(model.jobs.map(\.url))
+        let listed = links.filter(known.contains).count
         func plural(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
         return [(links.count, "link", plural(links.count, "link", "links")),
                 (sums, "checkmark.shield", plural(sums, "checksum", "checksums")),
                 (mirrors, "square.on.square", plural(mirrors, "mirror", "mirrors")),
                 (cloud, "cloud", plural(cloud, "cloud link", "cloud links")),
-                (hugging, "cube", plural(hugging, "Hugging Face link", "Hugging Face links"))]
+                (hugging, "cube", plural(hugging, "Hugging Face link", "Hugging Face links")),
+                (listed, "exclamationmark.circle", "\(listed) already in your list")]
             .filter { $0.0 > 0 }
             .map { ($0.1, $0.2) }
     }

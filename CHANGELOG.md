@@ -1,5 +1,22 @@
 # Release notes
 
+## 0.1.32 (7 Dec 2026)
+
+- **Cleaner.** A new page lists duplicates and old installers in your watched folders, with **Scan again**.
+- **Your own sorting rules.** In the Sorter, a file name pattern such as `report_*.csv` goes to a folder you choose, with no AI. `from:github.com` matches files that came from a site. **+** on a "Not sorted yet" file fills in the pattern.
+- **Sorter and AI.** When the on-device model isn't ready, the Sorter says so and lists the files waiting for it. The delay slider shows its values, and **Remove sorter…** moved into the Sorter's Settings card. The Cloud page matches the other pages.
+- **Sign-in errors.** A download that failed for lack of a login says so and what to do. The browser extension warns when the Rays app is too old to receive site logins.
+- **Add it again.** Adding a link whose download failed or is paused retries that row with the new login. The add bar says when a link is already in your list. Failed rows have a remove button.
+- **Safe installs.** Downloads are marked as coming from the internet, so macOS Gatekeeper checks apps and installers as it does for a browser.
+- **Disk space.** A download that cannot fit says so before it starts, and a disk that fills mid-download fails with a clear message.
+- **Where from and Spotlight.** Each file records the site it came from, minus the login and query, and finished downloads appear in Spotlight by name and site.
+- **Run a program when done.** Off by default. Choose a script or an app in the Downloads settings. A script gets the file's path as its argument, never through a shell.
+- **FTP links.** `ftp://` links download and resume. A password in the link goes to your Keychain. FTP is not encrypted. SFTP and FTPS are not supported.
+- **Checksum files.** A `.sha256` file or `SHA256SUMS` list next to a link verifies the download, and a mismatch deletes the file. Links with a query, a login or saved headers are not looked up. Turn it off in the Downloads settings.
+- **Finder tags and latest downloads.** Optional `Rays` and site tags. **Show latest download in Finder** and **Last 7 days of downloads in Finder** are in the Downloads menu.
+- **Proxy.** One `http`, `https`, `socks5` or `socks5h` proxy for every download, applied the next time Rays opens. A proxy with a login is not supported, and FTP is refused while a proxy is set.
+- **Open at login.** In General settings.
+
 ## 0.1.31 (3 Dec 2026)
 
 - **Downloads that need sign-in.** With **Send site logins with downloads** on in the browser extension, Rays now receives the link's cookies, so Google Drive and Takeout zips download instead of failing with HTTP 400. Earlier versions dropped them without saying so. Add the link again from the browser: a download that already failed has no login saved.

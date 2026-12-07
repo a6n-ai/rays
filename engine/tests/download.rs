@@ -265,6 +265,50 @@ async fn full_download_matches_source() {
     let (live, rx) = job(srv.url("/file"), dir.path(), "data.bin");
     let path = expect_done(run_job(live, dir.path(), rx).await);
     assert_eq!(sha(&std::fs::read(&path).unwrap()), sha(&data()));
+    #[cfg(target_os = "macos")]
+    {
+        let flag = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(&path).output().unwrap();
+        assert!(flag.status.success(), "a downloaded file must be quarantined so Gatekeeper checks it");
+        assert!(flag.stdout.ends_with(b";Rays;\n"));
+        let from = std::process::Command::new("/bin/sh")
+            .args(["-c", "/usr/bin/xattr -p com.apple.metadata:kMDItemWhereFroms \"$0\" | /usr/bin/plutil -p -"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&from.stdout);
+        assert!(from.status.success() && shown.contains(&srv.url("/file")), "Where from must parse as a plist holding the link: {shown}");
+    }
+}
+
+/// Promises an exabyte, so no disk has room for it.
+async fn huge_server() -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        loop {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", 1u64 << 60);
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut sock, head.as_bytes()).await;
+            open.push(sock);
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_file_bigger_than_the_disk_fails_before_writing() {
+    setup();
+    let addr = huge_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (live, rx) = job(format!("http://{addr}/"), dir.path(), "huge.bin");
+    match run_job(live, dir.path(), rx).await {
+        Outcome::Failed(reason) => assert!(reason.starts_with("Not enough space"), "{reason}"),
+        other => panic!("expected Failed, got {other:?}"),
+    }
+    assert!(!dir.path().join("huge.bin").exists());
 }
 
 #[tokio::test]
@@ -337,6 +381,7 @@ fn engine_in(root: &Path) -> Arc<Engine> {
         connections: 1,
         speed_limit: 0,
         hf_base: None,
+        proxy: None,
     })
     .unwrap()
 }
@@ -1306,4 +1351,39 @@ async fn paused_job_does_not_trash_what_it_raced() {
     assert_eq!(path, dir.path().join("a (1).bin"));
     assert_eq!(sha(&std::fs::read(dir.path().join("a.bin")).unwrap()), sha(&data()));
     assert!(trashed_in(dir.path()).is_empty());
+}
+
+#[test]
+fn adding_a_link_again_retries_its_failed_row() {
+    setup();
+    // The engine owns its own runtime, so the server gets one here and the test itself stays synchronous.
+    let server = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let srv = server.block_on(start());
+    let root = tempfile::tempdir().unwrap();
+    let engine = engine_in(root.path());
+    let add = |url: String| engine.add(vec![url])[0].id.unwrap();
+    let state = |id| engine.snapshot().into_iter().find(|j| j.id == id).map(|j| j.state);
+
+    // Failed: the same row is tried again.
+    let missing = add(srv.url("/404"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(state(missing), Some(JobState::Failed { .. })) {
+        assert!(Instant::now() < deadline, "the 404 never failed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let hits = srv.missing_hits.load(Ordering::SeqCst);
+    // The second add brings a login, as one from the browser does.
+    let cookie = dl_engine::types::HttpHeader { name: "Cookie".to_owned(), value: "session=1".to_owned() };
+    let again = engine.add_with(vec![srv.url("/404")], None, vec![], vec![], vec![], vec![vec![cookie]], None);
+    assert_eq!(again[0].id, Some(missing));
+    assert!(engine.snapshot().iter().any(|j| j.id == missing && j.has_headers));
+    while srv.missing_hits.load(Ordering::SeqCst) == hits {
+        assert!(Instant::now() < deadline, "the row was not retried");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Finished: adding it again downloads it again.
+    let done = add(srv.url("/file"));
+    wait_done(&engine, done);
+    assert_ne!(add(srv.url("/file")), done);
 }

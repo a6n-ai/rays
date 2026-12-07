@@ -17,6 +17,7 @@ fn once(url: &str, connections: u32) -> Result<(f64, usize), String> {
         connections,
         speed_limit: 0,
         hf_base: None,
+        proxy: None,
     })
     .map_err(|e| e.to_string())?;
     let start = Instant::now();

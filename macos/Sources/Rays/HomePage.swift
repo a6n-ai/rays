@@ -42,6 +42,7 @@ struct HomePage: View {
             go("Downloads", .downloads, .downloads, active > 0 ? "\(active) downloading" : nil),
             go("Models", .models, .models),
             go("Sorter", .sorter, .sorter),
+            go("Cleaner", .trash, .cleaner),
             go("Cloud", .cloud, .cloud),
         ]
     }

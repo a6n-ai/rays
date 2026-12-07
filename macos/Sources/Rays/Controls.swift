@@ -32,7 +32,10 @@ struct StepSlider: View {
     let range: ClosedRange<Int>
     var lowLabel: String?
     var highLabel: String?
+    /// Off when the end values are words that crowd the value beside the slider.
+    var showsEnds = true
     var width: CGFloat = 170
+    var valueWidth: CGFloat = 22
     var display: (Int) -> String = { "\($0)" }
 
     var body: some View {
@@ -41,13 +44,15 @@ struct StepSlider: View {
                 Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
                        in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
                     .labelsHidden()
-                HStack {
-                    Text(lowLabel ?? "\(range.lowerBound)")
-                    Spacer()
-                    Text(highLabel ?? "\(range.upperBound)")
+                if showsEnds {
+                    HStack {
+                        Text(lowLabel ?? "\(range.lowerBound)")
+                        Spacer()
+                        Text(highLabel ?? "\(range.upperBound)")
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
             }
             .frame(width: width)
             Text(display(value))
@@ -55,7 +60,7 @@ struct StepSlider: View {
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 22, alignment: .trailing)
+                .frame(minWidth: valueWidth, alignment: .trailing)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
