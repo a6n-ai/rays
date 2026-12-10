@@ -14,6 +14,8 @@ final class Updater {
         let dmg: URL?
         /// The release zip and its SHA-256 from GitHub, used to update in place.
         var zip: URL? = nil
+        /// The same zip on GitHub, for networks that block rays.a6n.ai.
+        var zipDirect: URL? = nil
         var sha256: String? = nil
     }
 
@@ -85,9 +87,9 @@ final class Updater {
         let current = Bundle.main.bundleURL
         let bundleID = Bundle.main.bundleIdentifier ?? ""
         do {
-            let (file, response) = try await URLSession.shared.download(from: zip)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let file = try await Self.download([zip, release.zipDirect].compactMap { $0 })
             try await Task.detached {
+                defer { try? FileManager.default.removeItem(at: file) }
                 try Self.replace(current, withZip: file, sha256: sha256, bundleID: bundleID, version: release.version)
             }.value
             try Self.relaunch(current)
@@ -98,6 +100,16 @@ final class Updater {
             status = .available(release)
             fallback(release)
         }
+    }
+
+    /// The first of `links` that answers 200. A company web filter answers a blocked site with its own 403 page.
+    nonisolated static func download(_ links: [URL], session: URLSession = .shared) async throws -> URL {
+        for link in links {
+            guard let (file, response) = try? await session.download(from: link) else { continue }
+            if (response as? HTTPURLResponse)?.statusCode == 200 { return file }
+            try? FileManager.default.removeItem(at: file)
+        }
+        throw URLError(.badServerResponse)
     }
 
     nonisolated static func replace(_ app: URL, withZip zip: URL, sha256: String, bundleID: String, version: String) throws {
@@ -168,6 +180,7 @@ final class Updater {
         return Release(version: version, page: body.html_url, dmg: dmg?.browser_download_url,
                        // Through rays.a6n.ai so updates are counted apart from new installs; it redirects to GitHub.
                        zip: zip.flatMap { URL(string: "https://rays.a6n.ai/download/\($0.name)?src=update") },
+                       zipDirect: zip?.browser_download_url,
                        sha256: zip?.digest.flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil })
     }
 

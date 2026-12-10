@@ -63,16 +63,29 @@ chrome.contextMenus.onClicked.addListener((info) => {
   sendAndReport([info.linkUrl]).catch(() => {});
 });
 
+// Links the browser downloads itself after Rays couldn't be reached, so they aren't sent again.
+const retry = new Set();
+
 chrome.downloads.onCreated.addListener(async (item) => {
+  const url = item.finalUrl || item.url;
+  if (retry.delete(url)) return;
   const { sendAll } = await chrome.storage.local.get("sendAll");
   if (!sendAll) return;
-  const url = item.finalUrl || item.url;
   if (!/^https?:/i.test(url) || item.mime === "text/html") return;
+  // Stop the browser's copy before the round trip to Rays: that takes long enough for a small file to finish.
+  await chrome.downloads.pause(item.id).catch(() => {});
   try {
     await sendAndReport([url]);
   } catch {
+    // Rays isn't reachable: let the browser keep the file, or fetch it again if it can't pick up where it stopped.
+    await chrome.downloads.resume(item.id).catch(() => {
+      retry.add(url);
+      return chrome.downloads.download({ url });
+    });
     return;
   }
-  await chrome.downloads.cancel(item.id);
+  const [now] = await chrome.downloads.search({ id: item.id });
+  if (now?.state === "complete") await chrome.downloads.removeFile(item.id).catch(() => {});
+  else await chrome.downloads.cancel(item.id).catch(() => {});
   await chrome.downloads.erase({ id: item.id });
 });
