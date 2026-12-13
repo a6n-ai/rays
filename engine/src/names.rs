@@ -41,9 +41,15 @@ pub fn sanitize(name: &str) -> String {
     trimmed[..end].to_owned()
 }
 
-/// `<dir>/<name>.<id>.part`
+/// `<dir>/<name>.<id>.part`. A name of 255 bytes plus that suffix is over the file system's limit, so the name
+/// is cut to leave room for it.
 pub fn part_path(dir: &Path, name: &str, id: u64) -> PathBuf {
-    dir.join(format!("{name}.{id}.part"))
+    let suffix = format!(".{id}.part");
+    let mut end = name.len().min(255 - suffix.len());
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    dir.join(format!("{}{suffix}", &name[..end]))
 }
 
 /// First path that does not exist: `name.ext`, `name (1).ext`, `name (2).ext`, ...
@@ -257,6 +263,16 @@ mod tests {
     fn part_path_suffix() {
         let dir = Path::new("/d");
         assert_eq!(part_path(dir, "x.bin", 7), dir.join("x.bin.7.part"));
+    }
+
+    #[test]
+    fn part_path_fits_the_file_name_limit() {
+        let long = format!("{}é", "a".repeat(254));
+        for name in [long.as_str(), &"é".repeat(200)] {
+            let part = part_path(Path::new("/d"), name, 13);
+            let file = part.file_name().unwrap().to_str().unwrap();
+            assert!(file.len() <= 255 && file.ends_with(".13.part"), "{file}");
+        }
     }
 
     #[test]

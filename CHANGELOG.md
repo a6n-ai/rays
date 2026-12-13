@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.1.35 (13 Dec 2026)
+
+- **Long download links.** A link whose last part is very long, such as a Google Takeout or Google Photos export, failed at once with "File name too long". It now downloads.
+
 ## 0.1.34 (10 Dec 2026)
 
 - **Updates on networks that block rays.a6n.ai.** If a company web filter answers the update link with its own 403 page, Rays now downloads the same update from GitHub, installs it, reopens, and deletes the downloaded file. Before, it fell back to a DMG you had to open yourself.
